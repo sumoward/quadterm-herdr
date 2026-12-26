@@ -5,8 +5,10 @@ This project is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 This package is a Python wrapper around Herdr (https://github.com/herdrdev/herdr),
 created by the Herdr authors and licensed under the Apache License, Version 2.0.
-When invoked, quadterm-herdr downloads and executes the unmodified upstream
-Herdr release binary (v0.9.5) from https://github.com/herdrdev/herdr/releases,
-verified by SHA-256 checksum.
+quadterm-herdr uses the unmodified Herdr v0.9.5 release binary from
+https://github.com/herdrdev/herdr/releases, verified by SHA-256 checksum.
+The Windows x86-64 bundled wheel includes that binary, the Apache 2.0 license
+as supplied by Herdr, and the ConPTY files and notices from the release ZIP.
+Other distributions download Herdr when needed.
 
 Herdr is not affiliated with or endorsed by quadterm-herdr.

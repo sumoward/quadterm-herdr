@@ -40,6 +40,58 @@ def test_ensure_herdr_binary_explicit_missing(tmp_path: Path):
         binary.ensure_herdr_binary(herdr_bin=tmp_path / "missing")
 
 
+def test_find_bundled_herdr_binary(tmp_path: Path):
+    root = tmp_path / "_bundled"
+    install_dir = root / "windows-x86_64"
+    install_dir.mkdir(parents=True)
+    assert binary.find_bundled_herdr_binary("windows-x86_64", bundled_root=root) is None
+
+    exe = install_dir / "herdr.exe"
+    exe.touch()
+    assert binary.find_bundled_herdr_binary("windows-x86_64", bundled_root=root) == exe
+    assert binary.find_bundled_herdr_binary("linux-x86_64", bundled_root=root) is None
+    assert binary.find_bundled_herdr_binary("unknown", bundled_root=root) is None
+
+
+@pytest.fixture
+def bundled_exe(tmp_path, monkeypatch):
+    monkeypatch.setattr(binary, "__file__", str(tmp_path / "binary.py"))
+    monkeypatch.delenv("QUADTERM_HERDR_BIN", raising=False)
+    monkeypatch.setattr(binary, "_download_url", lambda *_: pytest.fail("unexpected download"))
+    exe = tmp_path / "_bundled" / "windows-x86_64" / "herdr.exe"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    return exe
+
+
+@pytest.mark.parametrize("download", [True, False])
+def test_bundled_herdr_precedes_cache_and_download(tmp_path, bundled_exe, download):
+    cache = tmp_path / "cache"
+    cached_exe = cache / "herdr" / binary.HERDR_VERSION / "windows-x86_64" / "herdr.exe"
+    cached_exe.parent.mkdir(parents=True)
+    cached_exe.touch()
+    assert binary.ensure_herdr_binary(
+        cache_dir=cache, platform_key="windows-x86_64", download=download
+    ) == bundled_exe
+
+
+def test_explicit_and_system_herdr_precede_bundle(tmp_path, bundled_exe, monkeypatch):
+    explicit = tmp_path / "explicit.exe"
+    configured = tmp_path / "configured.exe"
+    system = tmp_path / "system.exe"
+    explicit.touch()
+    configured.touch()
+    system.touch()
+    monkeypatch.setattr(binary.shutil, "which", lambda _: str(system))
+    monkeypatch.setenv("QUADTERM_HERDR_BIN", str(configured))
+    kwargs = {"platform_key": "windows-x86_64", "use_system": True, "download": False}
+
+    assert binary.ensure_herdr_binary(herdr_bin=explicit, **kwargs) == explicit.resolve()
+    assert binary.ensure_herdr_binary(**kwargs) == configured.resolve()
+    monkeypatch.delenv("QUADTERM_HERDR_BIN")
+    assert binary.ensure_herdr_binary(**kwargs) == system
+
+
 def test_ensure_herdr_binary_downloads_and_caches_unix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

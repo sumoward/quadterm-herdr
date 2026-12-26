@@ -92,12 +92,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--herdr-bin",
         metavar="PATH",
-        help="Path to an existing Herdr executable (overrides cached v0.9.5 binary).",
+        help="Path to an existing Herdr executable (overrides bundled or cached Herdr).",
     )
     parser.add_argument(
         "--use-system-herdr",
         action="store_true",
-        help="Prefer a `herdr` binary already on PATH over the cached v0.9.5 binary.",
+        help="Prefer a `herdr` binary already on PATH over bundled or cached Herdr.",
     )
     parser.add_argument(
         "--no-copilot-hook",

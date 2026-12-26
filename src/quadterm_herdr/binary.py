@@ -174,6 +174,20 @@ def _find_executable_in_dir(target_dir: Path, exe_name: str) -> Path | None:
     return None
 
 
+def find_bundled_herdr_binary(
+    platform_key: str, *, bundled_root: Path | None = None
+) -> Path | None:
+    """Find the Herdr executable installed with the wheel, if present."""
+    asset = HERDR_ASSETS.get(platform_key)
+    if asset is None:
+        return None
+    root = bundled_root if bundled_root is not None else Path(__file__).parent / "_bundled"
+    target_dir = root / platform_key
+    if not target_dir.is_dir():
+        return None
+    return _find_executable_in_dir(target_dir, asset.exe_name)
+
+
 def _safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
     with zipfile.ZipFile(zip_path, "r") as zf:
@@ -228,6 +242,13 @@ def ensure_herdr_binary(
     if key not in HERDR_ASSETS:
         raise UnsupportedPlatformError(f"Unknown Herdr platform key: {key}")
     asset = HERDR_ASSETS[key]
+
+    try:
+        bundled = find_bundled_herdr_binary(asset.platform_key)
+        if bundled is not None:
+            return bundled
+    except OSError as exc:
+        raise BinaryError(f"Could not inspect the bundled Herdr binary: {exc}") from exc
 
     try:
         root = cache_dir if cache_dir is not None else default_cache_dir()
