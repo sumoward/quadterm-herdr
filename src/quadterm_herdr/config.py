@@ -93,7 +93,10 @@ def user_config_path() -> Path:
 
 def default_opening_dir() -> Path:
     """Return the default opening folder for panes (the user's home folder)."""
-    return Path.home().resolve()
+    try:
+        return Path.home().resolve()
+    except RuntimeError:
+        return Path.cwd().resolve()
 
 
 def init_config() -> tuple[Path, bool]:
@@ -111,20 +114,27 @@ def init_config() -> tuple[Path, bool]:
     return Path(os.path.realpath(path)), created
 
 
+def _expand_user_path(value: str | Path, label: str) -> Path:
+    try:
+        return Path(value).expanduser()
+    except RuntimeError as exc:
+        raise ConfigError(f"{label}: cannot expand {str(value)!r}: {exc}") from exc
+
+
 def find_config_path(
     explicit: str | Path | None = None,
     cwd: Path | None = None,
 ) -> Path | None:
     """Find quadterm.toml: explicit/--config, QUADTERM_CONFIG, ./quadterm.toml, then user config."""
     if explicit is not None:
-        path = Path(explicit).expanduser()
+        path = _expand_user_path(explicit, "--config")
         if not path.is_file():
             raise ConfigError(f"Config file not found: {path}")
         return path.resolve()
 
     env_path = os.environ.get("QUADTERM_CONFIG")
     if env_path:
-        path = Path(env_path).expanduser()
+        path = _expand_user_path(env_path, "QUADTERM_CONFIG")
         if not path.is_file():
             raise ConfigError(f"QUADTERM_CONFIG points to missing file: {path}")
         return path.resolve()
@@ -134,7 +144,10 @@ def find_config_path(
     if local_candidate.is_file():
         return local_candidate
 
-    user_candidate = user_config_path()
+    try:
+        user_candidate = user_config_path()
+    except RuntimeError:
+        return None
     if user_candidate.is_file():
         return user_candidate
 
@@ -153,6 +166,8 @@ def _is_bare_copilot_command(command: str) -> bool:
     if not tokens:
         return False
     first = tokens[0]
+    if os.name == "nt" and len(first) >= 2 and first[0] in {"'", '"'} and first[-1] == first[0]:
+        first = first[1:-1]
     if "/" in first or "\\" in first:
         return False
     return first.lower() in {"copilot", "copilot.exe", "copilot.cmd"}
@@ -171,10 +186,13 @@ def _resolve_cwd(
     stripped = raw_cwd.strip()
     if not stripped:
         return default_dir
-    path = Path(os.path.expandvars(stripped)).expanduser()
+    path = _expand_user_path(os.path.expandvars(stripped), field_label)
     if not path.is_absolute():
         path = base_dir / path
-    return path.resolve()
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ConfigError(f"{field_label}: cannot resolve {path}: {exc}") from exc
 
 
 def _parse_pane_table(
@@ -188,6 +206,13 @@ def _parse_pane_table(
 ) -> PaneSpec:
     if not isinstance(raw, dict):
         raise ConfigError(f"pane[{index}] must be a TOML table")
+
+    unknown_pane_keys = set(raw) - {"name", "command", "cwd"}
+    if unknown_pane_keys:
+        raise ConfigError(
+            f"pane[{index}]: unknown key {sorted(unknown_pane_keys)[0]!r} "
+            "(allowed keys: name, command, cwd)"
+        )
 
     raw_name = raw.get("name")
     if raw_name is None or (isinstance(raw_name, str) and not raw_name.strip()):
@@ -242,10 +267,16 @@ def load_config(
     if config_path is not None:
         relative_base = config_path.parent
         try:
-            with config_path.open("rb") as fh:
-                data = tomllib.load(fh)
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+            data = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Failed to parse {config_path}: {exc}") from exc
+
+        unknown_top = set(data) - {"pane", "cwd"}
+        if unknown_top:
+            raise ConfigError(
+                f"{config_path}: unknown setting {sorted(unknown_top)[0]!r} "
+                "(allowed top-level settings: cwd, [[pane]])"
+            )
 
         default_dir = _resolve_cwd(
             data.get("cwd"),

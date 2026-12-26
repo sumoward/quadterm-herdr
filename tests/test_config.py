@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -80,9 +81,7 @@ command = "copilot"
     assert cfg.panes[3].name == "pane-4"
 
 
-def test_user_config_dir_used_when_no_cwd_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_user_config_dir_used_when_no_cwd_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("QUADTERM_CONFIG", raising=False)
     user_dir = tmp_path / "user-cfg"
     user_dir.mkdir()
@@ -136,6 +135,48 @@ def test_config_without_cwd_defaults_to_home_dir(tmp_path: Path):
     assert all(p.cwd == Path.home().resolve() for p in cfg.panes)
 
 
+def test_config_accepts_utf8_bom(tmp_path: Path):
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_text('[[pane]]\nname = "café"\n', encoding="utf-8-sig")
+    assert config.load_config(explicit=cfg_file).panes[0].name == "café"
+
+
+@pytest.mark.parametrize("command", ['"copilot" --help', '"copilot.cmd" --help', "'copilot.exe'"])
+def test_windows_quoted_bare_copilot_is_detected(monkeypatch: pytest.MonkeyPatch, command: str):
+    monkeypatch.setattr(config, "os", SimpleNamespace(name="nt"))
+    assert config._is_bare_copilot_command(command)
+    assert not config._is_bare_copilot_command(r'"C:\Program Files\Copilot\copilot.exe" --help')
+
+
+def test_unresolvable_tilde_cwd_reports_config_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def missing_home(self):
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "expanduser", missing_home)
+    with pytest.raises(config.ConfigError, match="--cwd: cannot expand"):
+        config.load_config(cwd=tmp_path, cwd_override="~missing-user")
+
+
+@pytest.mark.parametrize("source", ["top-level", "pane", "flag"])
+@pytest.mark.parametrize("is_file", [False, True])
+def test_config_resolves_cwd_without_requiring_a_directory(
+    tmp_path: Path, source: str, is_file: bool
+):
+    invalid = tmp_path / "not-a-directory"
+    if is_file:
+        invalid.touch()
+    cfg_file = tmp_path / "quadterm.toml"
+    prefix = "[[pane]]\n" if source == "pane" else ""
+    cfg_file.write_text(
+        "" if source == "flag" else f'{prefix}cwd = "{invalid.name}"\n', encoding="utf-8"
+    )
+    override = invalid.name if source == "flag" else None
+    cfg = config.load_config(explicit=cfg_file, cwd=tmp_path, cwd_override=override)
+    assert cfg.panes[0].cwd == invalid.resolve()
+
+
 def test_top_level_cwd_sets_all_panes_and_per_pane_cwd_overrides(tmp_path: Path):
     shared_dir = tmp_path / "shared"
     pane_dir = tmp_path / "custom"
@@ -164,6 +205,10 @@ cwd = "custom"
 
 def test_cwd_expands_tilde_and_env_vars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("QT_TEST_ROOT", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "notes").mkdir()
     cfg_file = tmp_path / "quadterm.toml"
     cfg_file.write_text(
         """\
@@ -219,6 +264,9 @@ def test_init_config_creates_valid_starter_and_is_idempotent(
 ):
     user_dir = tmp_path / "user-cfg"
     monkeypatch.setattr(config, "user_config_dir", lambda: user_dir)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / "projects").mkdir()
 
     path, created = config.init_config()
     assert created is True
@@ -245,3 +293,29 @@ def test_init_config_creates_valid_starter_and_is_idempotent(
     assert created2 is False
     assert path2 == path
     assert path.read_text(encoding="utf-8") == 'cwd = "/custom"\n'
+
+
+def test_load_config_defaults_to_cwd_when_home_cannot_be_resolved(tmp_path, monkeypatch):
+    def missing_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("HOME", "APPDATA", "XDG_CONFIG_HOME", "QUADTERM_CONFIG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(Path, "home", missing_home)
+
+    cfg = config.load_config(copilot_available=False)
+    assert cfg.config_path is None
+    assert all(p.cwd == tmp_path.resolve() for p in cfg.panes)
+
+
+def test_load_config_rejects_unknown_keys(tmp_path: Path):
+    bad_top = tmp_path / "bad-top.toml"
+    bad_top.write_text('unknown_key = "x"\n', encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="unknown setting 'unknown_key'"):
+        config.load_config(explicit=bad_top, copilot_available=True)
+
+    bad_pane = tmp_path / "bad-pane.toml"
+    bad_pane.write_text('[[pane]]\ncomand = "copilot"\n', encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="unknown key 'comand'"):
+        config.load_config(explicit=bad_pane, copilot_available=True)

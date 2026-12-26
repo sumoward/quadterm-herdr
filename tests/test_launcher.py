@@ -117,17 +117,31 @@ def test_setup_four_panes_builds_2x2_grid_and_runs_commands(
     assert all(r[-1] == "copilot" for r in runs)
 
 
+@pytest.mark.parametrize("pane_count", [1, 2, 3])
+def test_setup_four_panes_preserves_restored_layout(tmp_path, monkeypatch, pane_count):
+    ids = tuple(f"w1:p{i}" for i in range(1, pane_count + 1))
+    monkeypatch.setattr(launcher, "_list_panes", lambda *a, **kw: [{"pane_id": p} for p in ids])
+    monkeypatch.setattr(launcher, "_run_herdr", lambda *a, **kw: pytest.fail("mutated layout"))
+    cfg = config.load_config(cwd=tmp_path, copilot_available=True)
+
+    assert launcher._setup_four_panes(Path("/fake/herdr"), "quadterm", cfg, env={}) == ids
+
+
+def test_setup_four_panes_rejects_restored_layout_without_pane_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(launcher, "_list_panes", lambda *a, **kw: [{}])
+    cfg = config.load_config(cwd=tmp_path, copilot_available=True)
+
+    with pytest.raises(launcher.LaunchError, match="Could not extract pane_id"):
+        launcher._setup_four_panes(Path("/fake/herdr"), "quadterm", cfg, env={})
+
+
 def test_copilot_integration_skips_when_copilot_missing(tmp_path: Path):
-    res = launcher.ensure_copilot_integration(
-        Path("/fake/herdr"), env={}, copilot_available=False
-    )
+    res = launcher.ensure_copilot_integration(Path("/fake/herdr"), env={}, copilot_available=False)
     assert not res.installed
     assert "not found" in res.message
 
 
-def test_copilot_integration_installs_only_copilot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_copilot_integration_installs_only_copilot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     cdir = tmp_path / ".copilot"
     cdir.mkdir()
     seen: list[list[str]] = []
@@ -218,3 +232,15 @@ def test_cli_stop_works_even_with_invalid_quadterm_toml(
     monkeypatch.setattr(cli, "ensure_herdr_binary", lambda **kw: Path("/fake/herdr"))
     monkeypatch.setattr(cli, "stop_session", lambda *a, **kw: True)
     assert cli.main(["--stop"]) == 0
+
+
+def test_start_headless_server_fails_fast_on_immediate_exit(monkeypatch: pytest.MonkeyPatch):
+    class DeadProc:
+        def poll(self):
+            return 2
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: DeadProc())
+    monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: False)
+    monkeypatch.setattr(launcher.time, "sleep", lambda *_: pytest.fail("waited after server exit"))
+    with pytest.raises(launcher.LaunchError, match="exited immediately with code 2"):
+        launcher._start_headless_server(Path("/fake/herdr"), "quadterm", env={})

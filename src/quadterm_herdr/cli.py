@@ -21,7 +21,7 @@ from quadterm_herdr.config import (
     init_config,
     load_config,
 )
-from quadterm_herdr.herdr_config import ensure_herdr_config
+from quadterm_herdr.herdr_config import ensure_herdr_config, generated_config_path
 from quadterm_herdr.launcher import (
     DEFAULT_SESSION,
     LaunchError,
@@ -37,7 +37,7 @@ HERDR_FALLBACK_HINT = (
     "If you cannot download or run the Herdr executable, try the pure-Python "
     "sumoward/quadterm (https://github.com/sumoward/quadterm).\n"
     "Install: pip install git+https://github.com/sumoward/quadterm.git\n"
-    "Run `quadterm` with the same command shape and quadterm.toml."
+    "Run `quadterm` with the same quadterm.toml; check `quadterm --help` for its options."
 )
 
 
@@ -132,6 +132,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _prepare_herdr_config() -> Path:
+    try:
+        return ensure_herdr_config()
+    except RuntimeError as exc:
+        raise ConfigError(f"Could not resolve generated Herdr config path: {exc}") from exc
+    except OSError as exc:
+        raise ConfigError(f"Could not write generated Herdr config: {exc}") from exc
+
+
 def _run_doctor(args: argparse.Namespace) -> int:
     print(f"quadterm-herdr: {__version__} (pinned Herdr v{HERDR_VERSION})")
     try:
@@ -157,11 +166,18 @@ def _run_doctor(args: argparse.Namespace) -> int:
     copilot_path = shutil.which(DEFAULT_COMMAND)
     print(f"copilot cli:    {copilot_path or 'not found on PATH (will fall back to shell)'}")
 
-    cdir = copilot_config_dir()
-    print(f"copilot dir:    {cdir} ({'present' if cdir.is_dir() else 'missing'})")
+    try:
+        cdir = copilot_config_dir()
+    except RuntimeError as exc:
+        print(f"copilot dir:    unavailable ({exc})")
+    else:
+        print(f"copilot dir:    {cdir} ({'present' if cdir.is_dir() else 'missing'})")
 
-    herdr_cfg = ensure_herdr_config()
-    print(f"herdr config:   {herdr_cfg}")
+    try:
+        herdr_cfg = generated_config_path()
+    except RuntimeError as exc:
+        raise ConfigError(f"Could not resolve generated Herdr config path: {exc}") from exc
+    print(f"herdr config:   {herdr_cfg} ({'present' if herdr_cfg.is_file() else 'not generated'})")
 
     cfg = load_config(
         explicit=args.config,
@@ -183,7 +199,7 @@ def _run_doctor(args: argparse.Namespace) -> int:
 def _run_init_config() -> int:
     try:
         path, created = init_config()
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         print(f"Error: could not write starter config: {exc}", file=sys.stderr)
         return 1
     action = "Created" if created else "Already there, left unchanged"
@@ -205,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.doctor:
             return _run_doctor(args)
 
-        herdr_cfg = ensure_herdr_config()
+        herdr_cfg = _prepare_herdr_config()
 
         if args.stop:
             herdr_bin = ensure_herdr_binary(
@@ -256,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
             herdr_bin=herdr_bin,
             herdr_config_path=herdr_cfg,
             config=config,
+            cwd_overridden=args.cwd is not None,
             session=args.session,
             fresh=args.fresh,
             no_attach=args.no_attach,

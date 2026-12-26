@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -70,9 +71,12 @@ def test_bundled_herdr_precedes_cache_and_download(tmp_path, bundled_exe, downlo
     cached_exe = cache / "herdr" / binary.HERDR_VERSION / "windows-x86_64" / "herdr.exe"
     cached_exe.parent.mkdir(parents=True)
     cached_exe.touch()
-    assert binary.ensure_herdr_binary(
-        cache_dir=cache, platform_key="windows-x86_64", download=download
-    ) == bundled_exe
+    assert (
+        binary.ensure_herdr_binary(
+            cache_dir=cache, platform_key="windows-x86_64", download=download
+        )
+        == bundled_exe
+    )
 
 
 def test_explicit_and_system_herdr_precede_bundle(tmp_path, bundled_exe, monkeypatch):
@@ -102,6 +106,49 @@ def test_windows_arm64_can_use_bundled_x64_herdr(bundled_exe, monkeypatch, bundl
         bundled_exe.unlink()
         with pytest.raises(binary.UnsupportedPlatformError, match="windows-aarch64"):
             binary.ensure_herdr_binary()
+
+
+@pytest.mark.parametrize("kind", ["direct", "nested", "directory"])
+def test_ensure_herdr_binary_rejects_cached_symlinks(tmp_path: Path, kind: str):
+    cache = tmp_path / "cache"
+    install_dir = cache / "herdr" / binary.HERDR_VERSION / "linux-x86_64"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    executable = outside / "herdr"
+    executable.touch()
+    if kind == "directory":
+        link, target = install_dir, outside
+    elif kind == "nested":
+        link, target = install_dir / "nested" / "herdr", executable
+    else:
+        link, target = install_dir / "herdr", executable
+    link.parent.mkdir(parents=True)
+    try:
+        link.symlink_to(target, target_is_directory=kind == "directory")
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+    with pytest.raises(binary.BinaryError, match="Refusing to use a symlink"):
+        binary.ensure_herdr_binary(cache_dir=cache, platform_key="linux-x86_64", download=False)
+
+
+@pytest.mark.parametrize("payload", [b"", b"123456", b"1234567"])
+def test_download_is_bounded_while_streaming(tmp_path: Path, monkeypatch, payload: bytes):
+    class ChunkedResponse(BytesIO):
+        def read(self, size):
+            return super().read(min(3, size))
+
+    monkeypatch.setattr(binary, "MAX_DOWNLOAD_BYTES", 6)
+    monkeypatch.setattr(
+        binary.urllib.request, "urlopen", lambda *args, **kwargs: ChunkedResponse(payload)
+    )
+    dest = tmp_path / "download"
+    if len(payload) > 6:
+        with pytest.raises(binary.BinaryError, match="download exceeds"):
+            binary._download_url("https://example.invalid/herdr", dest)
+        assert dest.read_bytes() == b"123456"
+    else:
+        binary._download_url("https://example.invalid/herdr", dest)
+        assert dest.read_bytes() == payload
 
 
 def test_ensure_herdr_binary_downloads_and_caches_unix(
@@ -169,9 +216,7 @@ def test_ensure_herdr_binary_extracts_windows_zip_with_conpty(
     assert (exe.parent / "OpenConsole.exe").is_file()
 
 
-def test_ensure_herdr_binary_rejects_bad_checksum(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_ensure_herdr_binary_rejects_bad_checksum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(binary, "_download_url", lambda url, dest: dest.write_bytes(b"corrupted"))
     with pytest.raises(binary.ChecksumMismatchError):
         binary.ensure_herdr_binary(cache_dir=tmp_path, platform_key="linux-x86_64")
