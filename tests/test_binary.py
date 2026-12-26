@@ -71,9 +71,12 @@ def test_bundled_herdr_precedes_cache_and_download(tmp_path, bundled_exe, downlo
     cached_exe = cache / "herdr" / binary.HERDR_VERSION / "windows-x86_64" / "herdr.exe"
     cached_exe.parent.mkdir(parents=True)
     cached_exe.touch()
-    assert binary.ensure_herdr_binary(
-        cache_dir=cache, platform_key="windows-x86_64", download=download
-    ) == bundled_exe
+    assert (
+        binary.ensure_herdr_binary(
+            cache_dir=cache, platform_key="windows-x86_64", download=download
+        )
+        == bundled_exe
+    )
 
 
 def test_explicit_and_system_herdr_precede_bundle(tmp_path, bundled_exe, monkeypatch):
