@@ -64,11 +64,15 @@ def wrapper_config_dir() -> Path:
     return Path.home() / ".config" / "quadterm-herdr"
 
 
+def generated_config_path(config_dir: Path | None = None) -> Path:
+    root = config_dir if config_dir is not None else wrapper_config_dir()
+    return root / "herdr-config.toml"
+
+
 def ensure_herdr_config(config_dir: Path | None = None, *, overwrite: bool = False) -> Path:
     """Ensure the isolated FT-themed Herdr config file exists and return its path."""
-    root = config_dir if config_dir is not None else wrapper_config_dir()
-    root.mkdir(parents=True, exist_ok=True)
-    path = root / "herdr-config.toml"
+    path = generated_config_path(config_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
     if overwrite or not path.exists():
         path.write_text(HERDR_CONFIG_TEMPLATE, encoding="utf-8")
     return path

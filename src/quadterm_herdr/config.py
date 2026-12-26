@@ -93,7 +93,10 @@ def user_config_path() -> Path:
 
 def default_opening_dir() -> Path:
     """Return the default opening folder for panes (the user's home folder)."""
-    return Path.home().resolve()
+    try:
+        return Path.home().resolve()
+    except RuntimeError:
+        return Path.cwd().resolve()
 
 
 def init_config() -> tuple[Path, bool]:
@@ -141,7 +144,10 @@ def find_config_path(
     if local_candidate.is_file():
         return local_candidate
 
-    user_candidate = user_config_path()
+    try:
+        user_candidate = user_config_path()
+    except RuntimeError:
+        return None
     if user_candidate.is_file():
         return user_candidate
 
@@ -201,6 +207,13 @@ def _parse_pane_table(
     if not isinstance(raw, dict):
         raise ConfigError(f"pane[{index}] must be a TOML table")
 
+    unknown_pane_keys = set(raw) - {"name", "command", "cwd"}
+    if unknown_pane_keys:
+        raise ConfigError(
+            f"pane[{index}]: unknown key {sorted(unknown_pane_keys)[0]!r} "
+            "(allowed keys: name, command, cwd)"
+        )
+
     raw_name = raw.get("name")
     if raw_name is None or (isinstance(raw_name, str) and not raw_name.strip()):
         name = f"pane-{index + 1}"
@@ -257,6 +270,13 @@ def load_config(
             data = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Failed to parse {config_path}: {exc}") from exc
+
+        unknown_top = set(data) - {"pane", "cwd"}
+        if unknown_top:
+            raise ConfigError(
+                f"{config_path}: unknown setting {sorted(unknown_top)[0]!r} "
+                "(allowed top-level settings: cwd, [[pane]])"
+            )
 
         default_dir = _resolve_cwd(
             data.get("cwd"),

@@ -8,21 +8,37 @@ Shares the `quadterm.toml` config format with the pure-Python `quadterm` termina
 
 Requires Python 3.10 or newer and an interactive terminal. **You do not need Rust or Cargo installed**: the wrapper uses a prebuilt Herdr executable.
 
-Install from GitHub (requires Git):
+### Windows (PowerShell)
+
+```powershell
+py -m pip install quadterm-herdr
+py -m quadterm_herdr
+```
+
+`quadterm-herdr` on its own also works if Python's `Scripts` folder is on your `PATH`.
+
+### Linux, macOS, and WSL
+
+```bash
+python3 -m venv ~/.venvs/quadterm-herdr
+~/.venvs/quadterm-herdr/bin/pip install quadterm-herdr
+~/.venvs/quadterm-herdr/bin/quadterm-herdr
+```
+
+On Debian/Ubuntu, if creating the virtual environment fails, install `python3-venv` first (`sudo apt install python3-venv`).
+
+### Install from GitHub or a local checkout
+
+If `quadterm-herdr` is not yet on PyPI or you want the latest development code:
 
 ```bash
 python -m pip install git+https://github.com/sumoward/quadterm-herdr.git
 ```
 
-Or install from a local checkout:
+Or from a local checkout or built wheel:
 
 ```bash
 python -m pip install .
-```
-
-If you already have the wheel:
-
-```bash
 python -m pip install dist/quadterm_herdr-0.1.0-py3-none-any.whl
 ```
 
@@ -63,7 +79,9 @@ On first run, `quadterm-herdr`:
 3. Installs Herdr's GitHub Copilot CLI session hook (`herdr integration install copilot`) when `copilot` and `~/.copilot` (or `COPILOT_HOME`) are present. No other agent integrations are touched.
 4. Opens a 2x2 four-pane Herdr session (`quadterm`) in your home folder (`~` on Linux/macOS, `%USERPROFILE%` on Windows) by default, running `copilot` in each pane or falling back automatically to your default shell (`$SHELL` on Linux/macOS, `pwsh.exe` / `powershell.exe` on Windows) when `copilot` is not installed.
 
-Detach with `Ctrl+b`, then `q`, and reattach by running `quadterm-herdr` again. To change the default opening folder permanently, run `quadterm-herdr --init-config`, open the printed `quadterm.toml`, and set top-level `cwd`; for a one-off launch, pass `--cwd DIR` (with `--fresh` if a session is already running). To start with plain shells even if Copilot is installed, run `quadterm-herdr --shell-only` for a new session, or `quadterm-herdr --shell-only --fresh` to replace the existing one.
+Detach with `Ctrl+b`, then `q`, and reattach by running `quadterm-herdr` again. Use `Ctrl+b` then `h`, `j`, `k`, or `l` to focus the pane to the left, below, above, or right, respectively. Use `Ctrl+b` then `z` to zoom a pane. See [Herdr's keyboard reference](https://herdr.dev/docs/keyboard/) for more.
+
+To change the default opening folder permanently, run `quadterm-herdr --init-config`, open the printed `quadterm.toml`, and set top-level `cwd`; for a one-off launch, pass `--cwd DIR` (with `--fresh` if a session is already running). To start with plain shells even if Copilot is installed, run `quadterm-herdr --shell-only` for a new session, or `quadterm-herdr --shell-only --fresh` to replace the existing one.
 
 ## Configuration (`quadterm.toml`)
 
@@ -155,7 +173,7 @@ The cached binary is under `herdr/0.9.5/<platform>/` within the cache root and i
 
 ## Troubleshooting
 
-- **Not sure what the wrapper found?** Run `quadterm-herdr --doctor` to check the platform, resolved Herdr executable, Copilot availability, resolved config, and session state. It does not download Herdr. Use `--print-config` to inspect just the pane configuration.
+- **Not sure what the wrapper found?** Run `quadterm-herdr --doctor` to check the platform, resolved Herdr executable, Copilot availability, resolved config, and session state. It does not download Herdr or generate its config. Use `--print-config` to inspect just the pane configuration.
 - **Download unavailable or checksum mismatch?** Check network access to GitHub Releases. The wrapper refuses to install an asset that fails SHA-256 verification. If you already have a trusted, compatible Herdr executable, pass `--herdr-bin PATH`, set `QUADTERM_HERDR_BIN`, or use `--use-system-herdr` to prefer the executable on `PATH`.
 - **The Rust executable is blocked or unsupported?** The upstream Windows binary is unsigned, so SmartScreen or organizational policy may block it. If you cannot download or run Herdr, use the pure-Python sibling [sumoward/quadterm](https://github.com/sumoward/quadterm). It accepts the shared `quadterm.toml` format without downloading Herdr. Install it from GitHub and run `quadterm`:
 
@@ -165,7 +183,7 @@ The cached binary is under `herdr/0.9.5/<platform>/` within the cache root and i
   ```
 
 - **Copilot does not start?** Confirm `copilot` is on `PATH`. For hook setup, run Copilot once to initialize `~/.copilot` (or `COPILOT_HOME`), then use `quadterm-herdr --setup-copilot`. Without Copilot, no hook is installed and the default panes remain usable as shells.
-- **Need to restart the workspace?** `--stop` stops the named server and closes its panes. An attached Herdr client may print `herdr: server shut down: server is shutting down` when another terminal stops it. `--fresh` stops an existing session, deletes its saved state, and makes a new layout; save work in the panes first.
+- **Need to restart the workspace?** `--stop` stops the named server and closes its panes. An attached Herdr client may print `herdr: server shut down: server is shutting down` when another terminal stops it. A normal restart preserves the saved layout, even if you closed panes. `--fresh` stops an existing session, deletes its saved state, and makes a new four-pane layout; save work in the panes first.
 
 ## Building & publishing to PyPI
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import runpy
 import subprocess
+import sys
 from pathlib import Path
 from urllib.error import URLError
 
@@ -31,6 +33,14 @@ def assert_fallback(stderr: str) -> None:
     assert "same quadterm.toml" in stderr
 
 
+def test_module_entrypoint_shows_help(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["quadterm_herdr", "--help"])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("quadterm_herdr", run_name="__main__")
+    assert exc.value.code == 0
+    assert "usage: quadterm-herdr" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("args", [[], ["--doctor"]])
 def test_unsupported_windows_arch_suggests_fallback(monkeypatch, capsys, args):
     monkeypatch.setattr(binary.platform, "machine", lambda: "ARM64")
@@ -46,7 +56,21 @@ def test_doctor_does_not_download_or_suggest_fallback_for_empty_cache(monkeypatc
     captured = capsys.readouterr()
     assert "windows-x86_64 (supported)" in captured.out
     assert "not yet cached" in captured.out
+    assert "not generated" in captured.out
     assert captured.err == ""
+    assert not Path("state").exists()
+
+
+def test_home_unavailable_reports_config_path_error(monkeypatch, capsys):
+    def missing_home():
+        raise RuntimeError("Could not determine home directory.")
+
+    for name in ("HOME", "APPDATA", "XDG_CONFIG_HOME", "QUADTERM_HERDR_STATE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(Path, "home", missing_home)
+
+    assert cli.main(["--no-attach"]) == 1
+    assert "Could not resolve generated Herdr config path" in capsys.readouterr().err
 
 
 def test_doctor_reports_bundled_binary_without_downloading(tmp_path, monkeypatch, capsys):
@@ -69,9 +93,7 @@ def test_doctor_reports_bundled_binary_without_downloading(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("doctor", [False, True])
 @pytest.mark.parametrize("location", ["explicit", "cache directory", "cached executable"])
-def test_inaccessible_herdr_path_suggests_fallback(
-    tmp_path, monkeypatch, capsys, doctor, location
-):
+def test_inaccessible_herdr_path_suggests_fallback(tmp_path, monkeypatch, capsys, doctor, location):
     args = ["--doctor"] if doctor else ["--no-attach"]
     install_dir = tmp_path / "cache" / "herdr" / binary.HERDR_VERSION / "windows-x86_64"
     if location == "explicit":
@@ -151,15 +173,11 @@ def test_windows_execution_block_suggests_fallback(tmp_path, monkeypatch, capsys
     assert_fallback(stderr)
 
 
-def test_attach_preserves_nonzero_exit_code_without_assuming_a_block(
-    tmp_path, monkeypatch, capsys
-):
+def test_attach_preserves_nonzero_exit_code_without_assuming_a_block(tmp_path, monkeypatch, capsys):
     exe = tmp_path / "herdr.exe"
     exe.touch()
     monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: True)
-    monkeypatch.setattr(
-        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1)
-    )
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1))
 
     assert cli.main(["--herdr-bin", str(exe), "--no-copilot-hook"]) == 1
     assert capsys.readouterr().err == ""
@@ -210,10 +228,9 @@ def test_print_config_respects_cwd_flag(tmp_path, capsys):
     assert out.count(str(target.resolve())) == 4
 
 
-@pytest.mark.parametrize("args", [[], ["--doctor"]])
-def test_generated_config_write_failure_reports_clean_error(tmp_path, capsys, args):
+def test_generated_config_write_failure_reports_clean_error(tmp_path, capsys):
     (tmp_path / "state").touch()
-    assert cli.main(args) == 1
+    assert cli.main([]) == 1
     stderr = capsys.readouterr().err
     assert "Could not write generated Herdr config" in stderr
     assert "Traceback" not in stderr

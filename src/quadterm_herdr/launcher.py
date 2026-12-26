@@ -131,7 +131,12 @@ def ensure_copilot_integration(
             message="GitHub Copilot CLI (`copilot`) not found on PATH; panes will use your shell.",
         )
 
-    cdir = copilot_config_dir(env)
+    try:
+        cdir = copilot_config_dir(env)
+    except RuntimeError as exc:
+        return CopilotHookResult(
+            installed=False, message=f"Copilot config folder unavailable: {exc}"
+        )
     if not cdir.is_dir():
         return CopilotHookResult(
             installed=False,
@@ -198,25 +203,30 @@ def _start_headless_server(herdr_bin: Path, session: str, *, env: dict[str, str]
         "stderr": subprocess.DEVNULL,
     }
     if os.name == "nt":
-        creationflags = (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "DETACHED_PROCESS", 0)
+        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+            subprocess, "DETACHED_PROCESS", 0
         )
         kwargs["creationflags"] = creationflags
     else:
         kwargs["start_new_session"] = True
 
     with _herdr_process_errors(herdr_bin):
-        subprocess.Popen([str(herdr_bin), "--session", session, "server"], **kwargs)
+        proc = subprocess.Popen([str(herdr_bin), "--session", session, "server"], **kwargs)
 
     deadline = time.monotonic() + SERVER_READY_TIMEOUT_SECS
     while time.monotonic() < deadline:
         if is_session_running(herdr_bin, session, env=env):
             return
+        exit_code = proc.poll()
+        if exit_code is not None:
+            # One final check in case the launcher daemonized cleanly before exiting 0.
+            if is_session_running(herdr_bin, session, env=env):
+                return
+            raise LaunchError(
+                f"Herdr server (session '{session}') exited immediately with code {exit_code}."
+            )
         time.sleep(SERVER_POLL_INTERVAL_SECS)
-    raise LaunchError(
-        f"Timed out waiting for Herdr server (session '{session}') to become ready."
-    )
+    raise LaunchError(f"Timed out waiting for Herdr server (session '{session}') to become ready.")
 
 
 def _extract_pane_id(payload: dict[str, Any], *, keys: tuple[str, ...]) -> str:
@@ -247,38 +257,30 @@ def _setup_four_panes(
     config: QuadtermConfig,
     *,
     env: dict[str, str],
-) -> tuple[str, str, str, str]:
-    """Create a 2x2 grid of 4 panes, name them, and run each pane's configured command."""
+) -> tuple[str, ...]:
+    """Keep a restored layout or create and configure a new 2x2 grid."""
     p0_spec, p1_spec, p2_spec, p3_spec = config.panes
 
     existing = _list_panes(herdr_bin, session, env=env)
-    if len(existing) >= 4:
-        return (
-            str(existing[0]["pane_id"]),
-            str(existing[1]["pane_id"]),
-            str(existing[2]["pane_id"]),
-            str(existing[3]["pane_id"]),
-        )
+    if existing:
+        return tuple(_extract_pane_id(pane, keys=("pane_id",)) for pane in existing[:4])
 
-    if existing and existing[0].get("pane_id"):
-        p0_id = str(existing[0]["pane_id"])
-    else:
-        ws_resp = _run_herdr_json(
-            herdr_bin,
-            [
-                "--session",
-                session,
-                "workspace",
-                "create",
-                "--cwd",
-                str(p0_spec.cwd),
-                "--label",
-                session,
-                "--focus",
-            ],
-            env=env,
-        )
-        p0_id = _extract_pane_id(ws_resp, keys=("root_pane", "pane_id"))
+    ws_resp = _run_herdr_json(
+        herdr_bin,
+        [
+            "--session",
+            session,
+            "workspace",
+            "create",
+            "--cwd",
+            str(p0_spec.cwd),
+            "--label",
+            session,
+            "--focus",
+        ],
+        env=env,
+    )
+    p0_id = _extract_pane_id(ws_resp, keys=("root_pane", "pane_id"))
 
     # Top-right: split top-left right
     p1_resp = _run_herdr_json(

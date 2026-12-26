@@ -244,7 +244,7 @@ def ensure_herdr_binary(
             found = shutil.which("herdr")
             if found:
                 return Path(found)
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         source = explicit or "PATH"
         raise BinaryError(f"Could not locate Herdr binary from {source}: {exc}") from exc
 
@@ -279,7 +279,7 @@ def ensure_herdr_binary(
             existing = _find_executable_in_dir(install_dir, asset.exe_name)
             if existing is not None:
                 return existing
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise BinaryError(f"Could not inspect the Herdr cache: {exc}") from exc
 
     if not download:
@@ -312,8 +312,7 @@ def _install_herdr_binary(asset: HerdrAsset, install_dir: Path) -> Path:
         actual_sha = sha256_file(download_path)
         if actual_sha.lower() != asset.sha256.lower():
             raise ChecksumMismatchError(
-                f"SHA-256 mismatch for {asset.filename}: "
-                f"expected {asset.sha256}, got {actual_sha}"
+                f"SHA-256 mismatch for {asset.filename}: expected {asset.sha256}, got {actual_sha}"
             )
 
         payload_dir = staging_root / "payload"

@@ -213,9 +213,7 @@ def test_ensure_herdr_binary_extracts_windows_zip_with_conpty(
     assert (exe.parent / "OpenConsole.exe").is_file()
 
 
-def test_ensure_herdr_binary_rejects_bad_checksum(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_ensure_herdr_binary_rejects_bad_checksum(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(binary, "_download_url", lambda url, dest: dest.write_bytes(b"corrupted"))
     with pytest.raises(binary.ChecksumMismatchError):
         binary.ensure_herdr_binary(cache_dir=tmp_path, platform_key="linux-x86_64")
