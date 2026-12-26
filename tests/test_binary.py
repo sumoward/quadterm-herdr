@@ -1,0 +1,124 @@
+"""Unit tests for Herdr binary resolution, SHA-256 verification, and zip extraction."""
+
+from __future__ import annotations
+
+import hashlib
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from quadterm_herdr import binary
+
+
+def test_detect_platform_key_supported():
+    assert binary.detect_platform_key("Linux", "x86_64") == "linux-x86_64"
+    assert binary.detect_platform_key("Linux", "aarch64") == "linux-aarch64"
+    assert binary.detect_platform_key("Darwin", "arm64") == "macos-aarch64"
+    assert binary.detect_platform_key("Darwin", "x86_64") == "macos-x86_64"
+    assert binary.detect_platform_key("Windows", "AMD64") == "windows-x86_64"
+
+
+def test_detect_platform_key_unsupported():
+    with pytest.raises(binary.UnsupportedPlatformError, match="WSL"):
+        binary.detect_platform_key("Windows", "ARM64")
+    with pytest.raises(binary.UnsupportedPlatformError):
+        binary.detect_platform_key("FreeBSD", "x86_64")
+
+
+def test_ensure_herdr_binary_explicit_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    fake_bin = tmp_path / "herdr"
+    fake_bin.write_bytes(b"#!/bin/sh\n")
+    monkeypatch.chdir(tmp_path)
+    resolved = binary.ensure_herdr_binary(herdr_bin="./herdr")
+    assert resolved.is_absolute()
+    assert resolved == fake_bin.resolve()
+
+
+def test_ensure_herdr_binary_explicit_missing(tmp_path: Path):
+    with pytest.raises(binary.BinaryError, match="does not exist"):
+        binary.ensure_herdr_binary(herdr_bin=tmp_path / "missing")
+
+
+def test_ensure_herdr_binary_downloads_and_caches_unix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    payload = b"fake-herdr-elf-binary"
+    digest = hashlib.sha256(payload).hexdigest()
+    asset = binary.HerdrAsset(
+        platform_key="linux-x86_64",
+        filename="herdr-linux-x86_64",
+        url="https://example.invalid/herdr-linux-x86_64",
+        sha256=digest,
+        is_zip=False,
+        exe_name="herdr",
+    )
+    monkeypatch.setitem(binary.HERDR_ASSETS, "linux-x86_64", asset)
+
+    calls = 0
+
+    def fake_download(url: str, dest: Path) -> None:
+        nonlocal calls
+        calls += 1
+        dest.write_bytes(payload)
+
+    monkeypatch.setattr(binary, "_download_url", fake_download)
+
+    exe = binary.ensure_herdr_binary(cache_dir=tmp_path, platform_key="linux-x86_64")
+    assert exe.is_file()
+    assert exe.read_bytes() == payload
+    assert calls == 1
+
+    # Second call uses cache without re-downloading
+    exe2 = binary.ensure_herdr_binary(cache_dir=tmp_path, platform_key="linux-x86_64")
+    assert exe2 == exe
+    assert calls == 1
+
+
+def test_ensure_herdr_binary_extracts_windows_zip_with_conpty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    zip_source = tmp_path / "src.zip"
+    with zipfile.ZipFile(zip_source, "w") as zf:
+        zf.writestr("herdr.exe", b"MZ-fake-herdr")
+        zf.writestr("conpty.dll", b"MZ-fake-conpty")
+        zf.writestr("OpenConsole.exe", b"MZ-fake-openconsole")
+
+    digest = hashlib.sha256(zip_source.read_bytes()).hexdigest()
+    asset = binary.HerdrAsset(
+        platform_key="windows-x86_64",
+        filename="herdr-windows-x86_64.zip",
+        url="https://example.invalid/herdr-windows-x86_64.zip",
+        sha256=digest,
+        is_zip=True,
+        exe_name="herdr.exe",
+    )
+    monkeypatch.setitem(binary.HERDR_ASSETS, "windows-x86_64", asset)
+    monkeypatch.setattr(
+        binary, "_download_url", lambda url, dest: dest.write_bytes(zip_source.read_bytes())
+    )
+
+    cache_dir = tmp_path / "cache"
+    exe = binary.ensure_herdr_binary(cache_dir=cache_dir, platform_key="windows-x86_64")
+    assert exe.name == "herdr.exe"
+    assert (exe.parent / "conpty.dll").is_file()
+    assert (exe.parent / "OpenConsole.exe").is_file()
+
+
+def test_ensure_herdr_binary_rejects_bad_checksum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(binary, "_download_url", lambda url, dest: dest.write_bytes(b"corrupted"))
+    with pytest.raises(binary.ChecksumMismatchError):
+        binary.ensure_herdr_binary(cache_dir=tmp_path, platform_key="linux-x86_64")
+
+
+def test_safe_extract_zip_blocks_zip_slip(tmp_path: Path):
+    evil_zip = tmp_path / "evil.zip"
+    with zipfile.ZipFile(evil_zip, "w") as zf:
+        zf.writestr("../escape.txt", "pwned")
+
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    with pytest.raises(binary.BinaryError, match="unsafe zip entry"):
+        binary._safe_extract_zip(evil_zip, dest)
