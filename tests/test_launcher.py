@@ -75,6 +75,18 @@ def test_build_herdr_env_normalizes_windows_session_roots(
     }
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows process creation flags")
+def test_headless_server_keeps_ctrl_c_enabled_for_panes(monkeypatch: pytest.MonkeyPatch):
+    popen_kwargs: dict = {}
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kwargs: popen_kwargs.update(kwargs))
+    monkeypatch.setattr(launcher, "is_session_running", lambda *args, **kwargs: True)
+
+    launcher._start_headless_server(Path("herdr.exe"), "quadterm", env={})
+
+    assert popen_kwargs["creationflags"] & subprocess.DETACHED_PROCESS
+    assert not popen_kwargs["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
+
+
 def test_setup_four_panes_builds_2x2_grid_and_runs_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

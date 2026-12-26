@@ -198,11 +198,8 @@ def _start_headless_server(herdr_bin: Path, session: str, *, env: dict[str, str]
         "stderr": subprocess.DEVNULL,
     }
     if os.name == "nt":
-        creationflags = (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            | getattr(subprocess, "DETACHED_PROCESS", 0)
-        )
-        kwargs["creationflags"] = creationflags
+        # Not CREATE_NEW_PROCESS_GROUP: it disables Ctrl+C, and every pane inherits that.
+        kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0)
     else:
         kwargs["start_new_session"] = True
 
