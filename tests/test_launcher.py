@@ -87,6 +87,55 @@ def test_headless_server_keeps_ctrl_c_enabled_for_panes(monkeypatch: pytest.Monk
     assert not popen_kwargs["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
 
 
+@pytest.mark.parametrize("shell", [None, "", "/nonexistent/shell", "missing-shell"])
+def test_macos_uses_herdr_default_when_shell_is_missing(tmp_path, monkeypatch, shell):
+    monkeypatch.setattr(launcher.sys, "platform", "darwin")
+    base = {"PATH": str(tmp_path)}
+    if shell is not None:
+        base["SHELL"] = shell
+
+    assert "SHELL" not in launcher.build_herdr_env(tmp_path / "herdr.toml", base)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX executable file semantics")
+@pytest.mark.parametrize("use_absolute_path", [False, True])
+def test_macos_preserves_executable_shell(tmp_path, monkeypatch, use_absolute_path):
+    monkeypatch.setattr(launcher.sys, "platform", "darwin")
+    shell = tmp_path / "custom-shell"
+    shell.touch()
+    shell.chmod(0o755)
+    value = str(shell) if use_absolute_path else shell.name
+    base = {"PATH": str(tmp_path), "SHELL": value}
+
+    assert launcher.build_herdr_env(tmp_path / "herdr.toml", base)["SHELL"] == value
+
+
+def test_failed_pane_setup_stops_new_server(tmp_path, monkeypatch):
+    cfg = config.load_config(cwd=tmp_path, copilot_available=False)
+    failure = launcher.LaunchError("could not create workspace")
+    stopped = []
+
+    def fail_setup(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: False)
+    monkeypatch.setattr(launcher, "_start_headless_server", lambda *a, **kw: None)
+    monkeypatch.setattr(launcher, "_setup_four_panes", fail_setup)
+    monkeypatch.setattr(launcher, "stop_session", lambda binary, name, **kw: stopped.append(name))
+
+    with pytest.raises(launcher.LaunchError) as exc:
+        launcher.launch_quadterm(
+            herdr_bin=tmp_path / "herdr",
+            herdr_config_path=tmp_path / "herdr.toml",
+            config=cfg,
+            session="test-session",
+            no_attach=True,
+        )
+
+    assert exc.value is failure
+    assert stopped == ["test-session"]
+
+
 def test_setup_four_panes_builds_2x2_grid_and_runs_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

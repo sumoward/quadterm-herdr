@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -62,6 +63,10 @@ def build_herdr_env(
         "HERDR_SESSION",
     ):
         env.pop(key, None)
+    shell = env.get("SHELL")
+    if sys.platform == "darwin" and shell is not None:
+        if not shell or shutil.which(shell, path=env.get("PATH", "")) is None:
+            env.pop("SHELL")
     return env
 
 
@@ -413,7 +418,14 @@ def launch_quadterm(
 
     if not running:
         _start_headless_server(herdr_bin, session, env=env)
-        _setup_four_panes(herdr_bin, session, config, env=env)
+        try:
+            _setup_four_panes(herdr_bin, session, config, env=env)
+        except (LaunchError, KeyboardInterrupt):
+            try:
+                stop_session(herdr_bin, session, env=env)
+            except LaunchError as error:
+                print(f"Warning: could not stop session '{session}': {error}", file=stream)
+            raise
 
     if no_attach:
         return 0
