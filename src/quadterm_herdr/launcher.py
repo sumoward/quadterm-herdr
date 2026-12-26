@@ -65,8 +65,11 @@ def build_herdr_env(
         env.pop(key, None)
     shell = env.get("SHELL")
     if sys.platform == "darwin" and shell is not None:
+        shell = shell.strip()
         if not shell or shutil.which(shell, path=env.get("PATH", "")) is None:
             env.pop("SHELL")
+        else:
+            env["SHELL"] = shell
     return env
 
 

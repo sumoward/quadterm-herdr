@@ -99,13 +99,14 @@ def test_macos_uses_herdr_default_when_shell_is_missing(tmp_path, monkeypatch, s
 
 @pytest.mark.skipif(os.name == "nt", reason="requires POSIX executable file semantics")
 @pytest.mark.parametrize("use_absolute_path", [False, True])
-def test_macos_preserves_executable_shell(tmp_path, monkeypatch, use_absolute_path):
+@pytest.mark.parametrize("padding", ["", "  "])
+def test_macos_preserves_executable_shell(tmp_path, monkeypatch, use_absolute_path, padding):
     monkeypatch.setattr(launcher.sys, "platform", "darwin")
     shell = tmp_path / "custom-shell"
     shell.touch()
     shell.chmod(0o755)
     value = str(shell) if use_absolute_path else shell.name
-    base = {"PATH": str(tmp_path), "SHELL": value}
+    base = {"PATH": str(tmp_path), "SHELL": f"{padding}{value}{padding}"}
 
     assert launcher.build_herdr_env(tmp_path / "herdr.toml", base)["SHELL"] == value
 
