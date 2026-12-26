@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -62,6 +63,13 @@ def build_herdr_env(
         "HERDR_SESSION",
     ):
         env.pop(key, None)
+    shell = env.get("SHELL")
+    if sys.platform == "darwin" and shell is not None:
+        shell = shell.strip()
+        if not shell or shutil.which(shell, path=env.get("PATH", "")) is None:
+            env.pop("SHELL")
+        else:
+            env["SHELL"] = shell
     return env
 
 
@@ -257,12 +265,31 @@ def _setup_four_panes(
     env: dict[str, str],
 ) -> tuple[str, ...]:
     """Keep a restored layout or create and configure a new 2x2 grid."""
-    p0_spec, p1_spec, p2_spec, p3_spec = config.panes
-
     existing = _list_panes(herdr_bin, session, env=env)
     if existing:
         return tuple(_extract_pane_id(pane, keys=("pane_id",)) for pane in existing[:4])
 
+    created_panes: list[str] = []
+    try:
+        return _create_four_panes(herdr_bin, session, config, created_panes, env=env)
+    except (LaunchError, KeyboardInterrupt):
+        try:
+            for pane_id in reversed(created_panes):
+                _run_herdr(herdr_bin, ["--session", session, "pane", "close", pane_id], env=env)
+        except LaunchError as error:
+            print(f"Warning: could not roll back pane setup: {error}", file=sys.stderr)
+        raise
+
+
+def _create_four_panes(
+    herdr_bin: Path,
+    session: str,
+    config: QuadtermConfig,
+    created_panes: list[str],
+    *,
+    env: dict[str, str],
+) -> tuple[str, str, str, str]:
+    p0_spec, p1_spec, p2_spec, p3_spec = config.panes
     ws_resp = _run_herdr_json(
         herdr_bin,
         [
@@ -279,6 +306,7 @@ def _setup_four_panes(
         env=env,
     )
     p0_id = _extract_pane_id(ws_resp, keys=("root_pane", "pane_id"))
+    created_panes.append(p0_id)
 
     # Top-right: split top-left right
     p1_resp = _run_herdr_json(
@@ -300,6 +328,7 @@ def _setup_four_panes(
         env=env,
     )
     p1_id = _extract_pane_id(p1_resp, keys=("pane", "pane_id"))
+    created_panes.append(p1_id)
 
     # Bottom-left: split top-left down
     p2_resp = _run_herdr_json(
@@ -321,6 +350,7 @@ def _setup_four_panes(
         env=env,
     )
     p2_id = _extract_pane_id(p2_resp, keys=("pane", "pane_id"))
+    created_panes.append(p2_id)
 
     # Bottom-right: split top-right down
     p3_resp = _run_herdr_json(
@@ -342,6 +372,7 @@ def _setup_four_panes(
         env=env,
     )
     p3_id = _extract_pane_id(p3_resp, keys=("pane", "pane_id"))
+    created_panes.append(p3_id)
 
     pane_ids = (p0_id, p1_id, p2_id, p3_id)
     for pane_id, spec in zip(pane_ids, config.panes, strict=True):
@@ -413,7 +444,14 @@ def launch_quadterm(
 
     if not running:
         _start_headless_server(herdr_bin, session, env=env)
-        _setup_four_panes(herdr_bin, session, config, env=env)
+        try:
+            _setup_four_panes(herdr_bin, session, config, env=env)
+        except (LaunchError, KeyboardInterrupt):
+            try:
+                stop_session(herdr_bin, session, env=env)
+            except LaunchError as error:
+                print(f"Warning: could not stop session '{session}': {error}", file=stream)
+            raise
 
     if no_attach:
         return 0

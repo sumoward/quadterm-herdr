@@ -87,6 +87,138 @@ def test_headless_server_keeps_ctrl_c_enabled_for_panes(monkeypatch: pytest.Monk
     assert not popen_kwargs["creationflags"] & subprocess.CREATE_NEW_PROCESS_GROUP
 
 
+@pytest.mark.parametrize("shell", [None, "", "/nonexistent/shell", "missing-shell"])
+def test_macos_uses_herdr_default_when_shell_is_missing(tmp_path, monkeypatch, shell):
+    monkeypatch.setattr(launcher.sys, "platform", "darwin")
+    base = {"PATH": str(tmp_path)}
+    if shell is not None:
+        base["SHELL"] = shell
+
+    assert "SHELL" not in launcher.build_herdr_env(tmp_path / "herdr.toml", base)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="requires POSIX executable file semantics")
+@pytest.mark.parametrize("use_absolute_path", [False, True])
+@pytest.mark.parametrize("padding", ["", "  "])
+def test_macos_preserves_executable_shell(tmp_path, monkeypatch, use_absolute_path, padding):
+    monkeypatch.setattr(launcher.sys, "platform", "darwin")
+    shell = tmp_path / "custom-shell"
+    shell.touch()
+    shell.chmod(0o755)
+    value = str(shell) if use_absolute_path else shell.name
+    base = {"PATH": str(tmp_path), "SHELL": f"{padding}{value}{padding}"}
+
+    assert launcher.build_herdr_env(tmp_path / "herdr.toml", base)["SHELL"] == value
+
+
+def test_failed_pane_setup_stops_new_server(tmp_path, monkeypatch):
+    cfg = config.load_config(cwd=tmp_path, copilot_available=False)
+    failure = launcher.LaunchError("could not create workspace")
+    stopped = []
+
+    def fail_setup(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: False)
+    monkeypatch.setattr(launcher, "_start_headless_server", lambda *a, **kw: None)
+    monkeypatch.setattr(launcher, "_setup_four_panes", fail_setup)
+    monkeypatch.setattr(launcher, "stop_session", lambda binary, name, **kw: stopped.append(name))
+
+    with pytest.raises(launcher.LaunchError) as exc:
+        launcher.launch_quadterm(
+            herdr_bin=tmp_path / "herdr",
+            herdr_config_path=tmp_path / "herdr.toml",
+            config=cfg,
+            session="test-session",
+            no_attach=True,
+        )
+
+    assert exc.value is failure
+    assert stopped == ["test-session"]
+
+
+@pytest.mark.parametrize("failure", [launcher.LaunchError, KeyboardInterrupt])
+def test_cancelled_setup_rolls_back_new_panes_before_stop(tmp_path, monkeypatch, failure):
+    cfg = config.load_config(cwd=tmp_path, copilot_available=False)
+    panes = []
+    saved_panes = []
+    fail_split = True
+
+    def fake_run(_binary, args, **kwargs):
+        _, _, group, action, *rest = args
+        result = {}
+        if (group, action) == ("pane", "list"):
+            result = {"panes": [{"pane_id": pane_id} for pane_id in panes]}
+        elif (group, action) == ("workspace", "create"):
+            panes.append("w1:p1")
+            result = {"root_pane": {"pane_id": panes[-1]}}
+        elif (group, action) == ("pane", "split"):
+            if fail_split and len(panes) == 2:
+                raise failure("interrupted split")
+            panes.append(f"w1:p{len(panes) + 1}")
+            result = {"pane": {"pane_id": panes[-1]}}
+        elif (group, action) == ("pane", "close"):
+            panes.remove(rest[0])
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"result": result}))
+
+    monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: False)
+    monkeypatch.setattr(launcher, "_start_headless_server", lambda *a, **kw: None)
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+    monkeypatch.setattr(launcher, "stop_session", lambda *a, **kw: saved_panes.extend(panes))
+    options = dict(
+        herdr_bin=tmp_path / "herdr",
+        herdr_config_path=tmp_path / "herdr.toml",
+        config=cfg,
+        no_attach=True,
+    )
+
+    with pytest.raises(failure, match="interrupted split"):
+        launcher.launch_quadterm(**options)
+
+    assert saved_panes == []
+
+    panes[:] = saved_panes
+    fail_split = False
+    assert launcher.launch_quadterm(**options) == 0
+    assert panes == ["w1:p1", "w1:p2", "w1:p3", "w1:p4"]
+
+
+@pytest.mark.parametrize("created_count", [0, 2, 4])
+def test_cancelled_setup_only_closes_its_own_panes(tmp_path, monkeypatch, created_count):
+    cfg = config.load_config(cwd=tmp_path, copilot_available=False)
+    own_panes = [f"w1:p{i}" for i in range(1, created_count + 1)]
+    other_panes = [f"w2:p{i}" for i in range(1, 5)]
+    panes = []
+    closed = []
+    created = iter(own_panes)
+
+    def fake_run(_binary, args, **kwargs):
+        _, _, group, action, *rest = args
+        if (group, action) == ("pane", "list"):
+            result = {"panes": [{"pane_id": pane_id} for pane_id in panes]}
+        elif (group, action) == ("pane", "close"):
+            closed.append(rest[0])
+            panes.remove(rest[0])
+            result = {}
+        else:
+            pane_id = next(created, None)
+            if pane_id is None:
+                panes.extend(other_panes)
+                raise KeyboardInterrupt
+            panes.append(pane_id)
+            key = "root_pane" if group == "workspace" else "pane"
+            result = {key: {"pane_id": pane_id}}
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"result": result}))
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    with pytest.raises(KeyboardInterrupt):
+        launcher._setup_four_panes(Path("/fake/herdr"), "quadterm", cfg, env={})
+
+    assert closed == own_panes[::-1]
+    assert panes == other_panes
+
+
 def test_setup_four_panes_builds_2x2_grid_and_runs_commands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
