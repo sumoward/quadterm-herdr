@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,16 @@ SERVER_POLL_INTERVAL_SECS = 0.15
 
 class LaunchError(RuntimeError):
     """Raised when Herdr server startup or pane layout fails."""
+
+
+@contextmanager
+def _herdr_process_errors(herdr_bin: Path):
+    try:
+        yield
+    except OSError as exc:
+        raise LaunchError(f"Could not execute Herdr at {herdr_bin}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise LaunchError(str(exc)) from exc
 
 
 @dataclass(frozen=True)
@@ -66,15 +77,16 @@ def _run_herdr(
     check: bool = True,
     timeout: float = 30.0,
 ) -> subprocess.CompletedProcess[str]:
-    proc = subprocess.run(
-        [str(herdr_bin), *args],
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-    )
+    with _herdr_process_errors(herdr_bin):
+        proc = subprocess.run(
+            [str(herdr_bin), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "").strip()
         raise LaunchError(f"herdr {' '.join(args)} failed (exit {proc.returncode}): {detail}")
@@ -189,7 +201,8 @@ def _start_headless_server(herdr_bin: Path, session: str, *, env: dict[str, str]
     else:
         kwargs["start_new_session"] = True
 
-    subprocess.Popen([str(herdr_bin), "--session", session, "server"], **kwargs)
+    with _herdr_process_errors(herdr_bin):
+        subprocess.Popen([str(herdr_bin), "--session", session, "server"], **kwargs)
 
     deadline = time.monotonic() + SERVER_READY_TIMEOUT_SECS
     while time.monotonic() < deadline:
@@ -385,5 +398,6 @@ def launch_quadterm(
     if no_attach:
         return 0
 
-    proc = subprocess.run([str(herdr_bin), "--session", session], env=env)
+    with _herdr_process_errors(herdr_bin):
+        proc = subprocess.run([str(herdr_bin), "--session", session], env=env)
     return int(proc.returncode)

@@ -8,7 +8,12 @@ import sys
 from pathlib import Path
 
 from quadterm_herdr import HERDR_VERSION, __version__
-from quadterm_herdr.binary import BinaryError, detect_platform_key, ensure_herdr_binary
+from quadterm_herdr.binary import (
+    BinaryError,
+    BinaryNotCachedError,
+    detect_platform_key,
+    ensure_herdr_binary,
+)
 from quadterm_herdr.config import DEFAULT_COMMAND, ConfigError, load_config
 from quadterm_herdr.herdr_config import ensure_herdr_config
 from quadterm_herdr.launcher import (
@@ -20,6 +25,13 @@ from quadterm_herdr.launcher import (
     is_session_running,
     launch_quadterm,
     stop_session,
+)
+
+HERDR_FALLBACK_HINT = (
+    "If you cannot download or run the Herdr executable, try the pure-Python "
+    "sumoward/quadterm (https://github.com/sumoward/quadterm).\n"
+    "Install: pip install git+https://github.com/sumoward/quadterm.git\n"
+    "Run `quadterm` with the same command shape and quadterm.toml."
 )
 
 
@@ -115,8 +127,11 @@ def _run_doctor(args: argparse.Namespace) -> int:
             download=False,
         )
         print(f"herdr binary:   {herdr_path}")
-    except BinaryError:
+    except BinaryNotCachedError:
         print("herdr binary:   not yet cached (will download v0.9.5 on first launch)")
+    except BinaryError as exc:
+        print(f"herdr binary:   unavailable ({exc})")
+        print(HERDR_FALLBACK_HINT, file=sys.stderr)
 
     copilot_path = shutil.which(DEFAULT_COMMAND)
     print(f"copilot cli:    {copilot_path or 'not found on PATH (will fall back to shell)'}")
@@ -203,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     except (ConfigError, BinaryError, LaunchError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        if isinstance(exc, (BinaryError, LaunchError)):
+            print(HERDR_FALLBACK_HINT, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

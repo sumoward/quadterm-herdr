@@ -12,6 +12,7 @@ import tempfile
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 
 from quadterm_herdr import HERDR_VERSION
@@ -79,6 +80,10 @@ class BinaryError(RuntimeError):
 
 class UnsupportedPlatformError(BinaryError):
     """Raised when no upstream Herdr release binary exists for this OS/architecture."""
+
+
+class BinaryNotCachedError(BinaryError):
+    """Raised when a cache check finds no installed Herdr binary."""
 
 
 class ChecksumMismatchError(BinaryError):
@@ -229,11 +234,10 @@ def ensure_herdr_binary(
             return existing
 
     if not download:
-        raise BinaryError(
+        raise BinaryNotCachedError(
             f"Herdr v{HERDR_VERSION} ({asset.platform_key}) is not cached at {install_dir}."
         )
 
-    install_dir.parent.mkdir(parents=True, exist_ok=True)
     if status_stream is not None:
         print(
             f"Downloading Herdr v{HERDR_VERSION} ({asset.platform_key})...",
@@ -241,6 +245,16 @@ def ensure_herdr_binary(
             flush=True,
         )
 
+    try:
+        return _install_herdr_binary(asset, install_dir)
+    except (OSError, HTTPException, zipfile.BadZipFile) as exc:
+        raise BinaryError(
+            f"Could not download or install {asset.filename} in {install_dir}: {exc}"
+        ) from exc
+
+
+def _install_herdr_binary(asset: HerdrAsset, install_dir: Path) -> Path:
+    install_dir.parent.mkdir(parents=True, exist_ok=True)
     staging_root = Path(tempfile.mkdtemp(prefix="quadterm-herdr-", dir=install_dir.parent))
     try:
         download_path = staging_root / asset.filename
