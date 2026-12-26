@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,49 @@ def test_ensure_herdr_binary_explicit_override(tmp_path: Path, monkeypatch: pyte
 def test_ensure_herdr_binary_explicit_missing(tmp_path: Path):
     with pytest.raises(binary.BinaryError, match="does not exist"):
         binary.ensure_herdr_binary(herdr_bin=tmp_path / "missing")
+
+
+@pytest.mark.parametrize("kind", ["direct", "nested", "directory"])
+def test_ensure_herdr_binary_rejects_cached_symlinks(tmp_path: Path, kind: str):
+    cache = tmp_path / "cache"
+    install_dir = cache / "herdr" / binary.HERDR_VERSION / "linux-x86_64"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    executable = outside / "herdr"
+    executable.touch()
+    if kind == "directory":
+        link, target = install_dir, outside
+    elif kind == "nested":
+        link, target = install_dir / "nested" / "herdr", executable
+    else:
+        link, target = install_dir / "herdr", executable
+    link.parent.mkdir(parents=True)
+    try:
+        link.symlink_to(target, target_is_directory=kind == "directory")
+    except (NotImplementedError, OSError) as exc:
+        pytest.skip(f"symlinks unavailable: {exc}")
+    with pytest.raises(binary.BinaryError, match="Refusing to use a symlink"):
+        binary.ensure_herdr_binary(cache_dir=cache, platform_key="linux-x86_64", download=False)
+
+
+@pytest.mark.parametrize("payload", [b"", b"123456", b"1234567"])
+def test_download_is_bounded_while_streaming(tmp_path: Path, monkeypatch, payload: bytes):
+    class ChunkedResponse(BytesIO):
+        def read(self, size):
+            return super().read(min(3, size))
+
+    monkeypatch.setattr(binary, "MAX_DOWNLOAD_BYTES", 6)
+    monkeypatch.setattr(
+        binary.urllib.request, "urlopen", lambda *args, **kwargs: ChunkedResponse(payload)
+    )
+    dest = tmp_path / "download"
+    if len(payload) > 6:
+        with pytest.raises(binary.BinaryError, match="download exceeds"):
+            binary._download_url("https://example.invalid/herdr", dest)
+        assert dest.read_bytes() == b"123456"
+    else:
+        binary._download_url("https://example.invalid/herdr", dest)
+        assert dest.read_bytes() == payload
 
 
 def test_ensure_herdr_binary_downloads_and_caches_unix(

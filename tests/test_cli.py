@@ -28,7 +28,7 @@ def assert_fallback(stderr: str) -> None:
     assert "pure-Python sumoward/quadterm" in stderr
     assert "https://github.com/sumoward/quadterm" in stderr
     assert "pip install git+https://github.com/sumoward/quadterm.git" in stderr
-    assert "same command shape and quadterm.toml" in stderr
+    assert "same quadterm.toml" in stderr
 
 
 @pytest.mark.parametrize("args", [[], ["--doctor"]])
@@ -190,3 +190,12 @@ def test_print_config_respects_cwd_flag(tmp_path, capsys):
     assert cli.main(["--print-config", "--cwd", str(target)]) == 0
     out = capsys.readouterr().out
     assert out.count(str(target.resolve())) == 4
+
+
+@pytest.mark.parametrize("args", [[], ["--doctor"]])
+def test_generated_config_write_failure_reports_clean_error(tmp_path, capsys, args):
+    (tmp_path / "state").touch()
+    assert cli.main(args) == 1
+    stderr = capsys.readouterr().err
+    assert "Could not write generated Herdr config" in stderr
+    assert "Traceback" not in stderr

@@ -2,7 +2,7 @@
 
 A four-pane terminal workspace built on [Herdr](https://github.com/herdrdev/herdr), with a dark Financial Times palette and optional **GitHub Copilot CLI** in every pane. If Copilot is absent, you get four interactive shells instead. Detach without closing your work and reattach to the same named session later.
 
-Shares the same `quadterm.toml` config format and command-line shape as `quadterm` so switching between the pure-Python four-pane terminal and Herdr is trivial.
+Shares the `quadterm.toml` config format with the pure-Python `quadterm` terminal. The two packages have different command-line options; see `--help` for each.
 
 ## Install
 
@@ -53,6 +53,8 @@ Run `quadterm-herdr --init-config` to create a commented starter `quadterm.toml`
 4. User config directory:
    - Linux / macOS: `~/.config/quadterm/quadterm.toml` (or `$XDG_CONFIG_HOME/quadterm/quadterm.toml`)
    - Windows: `%APPDATA%\quadterm\quadterm.toml`
+
+> A `quadterm.toml` in the current folder is loaded automatically if no explicit config is set, and its pane commands are executed. Inspect the file before launching in an unfamiliar folder.
 
 Set top-level `cwd` above the first `[[pane]]` to change the default opening folder for all four panes (defaults to your home folder: `~` on Linux/macOS, your user folder `%USERPROFILE%` on Windows).
 
@@ -131,7 +133,7 @@ The cached binary is under `herdr/0.9.5/<platform>/` within the cache root and i
 
 - **Not sure what the wrapper found?** Run `quadterm-herdr --doctor` to check the platform, cached executable, Copilot availability, resolved config, and session state. It does not download Herdr. Use `--print-config` to inspect just the pane configuration.
 - **Download unavailable or checksum mismatch?** Check network access to GitHub Releases. The wrapper refuses to install an asset that fails SHA-256 verification. If you already have a trusted, compatible Herdr executable, pass `--herdr-bin PATH`, set `QUADTERM_HERDR_BIN`, or use `--use-system-herdr` to prefer the executable on `PATH`.
-- **The Rust executable is blocked or unsupported?** The upstream Windows binary is unsigned, so SmartScreen or organizational policy may block it. If you cannot download or run Herdr, use the pure-Python sibling [sumoward/quadterm](https://github.com/sumoward/quadterm). It has the same four-pane command shape and accepts the same `quadterm.toml`, without downloading Herdr. Install it from GitHub and run `quadterm`:
+- **The Rust executable is blocked or unsupported?** The upstream Windows binary is unsigned, so SmartScreen or organizational policy may block it. If you cannot download or run Herdr, use the pure-Python sibling [sumoward/quadterm](https://github.com/sumoward/quadterm). It accepts the shared `quadterm.toml` format without downloading Herdr. Install it from GitHub and run `quadterm`:
 
   ```bash
   pip install git+https://github.com/sumoward/quadterm.git
@@ -157,6 +159,6 @@ twine upload dist/*
 
 ## Credits & License
 
-Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+Licensed under the [Apache License 2.0](https://github.com/sumoward/quadterm-herdr/blob/main/LICENSE). See [NOTICE](https://github.com/sumoward/quadterm-herdr/blob/main/NOTICE) for attribution.
 
 `quadterm-herdr` wraps [Herdr](https://github.com/herdrdev/herdr) by the Herdr authors (Apache-2.0). Herdr is not affiliated with or endorsed by this project.

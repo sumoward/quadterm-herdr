@@ -111,20 +111,27 @@ def init_config() -> tuple[Path, bool]:
     return Path(os.path.realpath(path)), created
 
 
+def _expand_user_path(value: str | Path, label: str) -> Path:
+    try:
+        return Path(value).expanduser()
+    except RuntimeError as exc:
+        raise ConfigError(f"{label}: cannot expand {str(value)!r}: {exc}") from exc
+
+
 def find_config_path(
     explicit: str | Path | None = None,
     cwd: Path | None = None,
 ) -> Path | None:
     """Find quadterm.toml: explicit/--config, QUADTERM_CONFIG, ./quadterm.toml, then user config."""
     if explicit is not None:
-        path = Path(explicit).expanduser()
+        path = _expand_user_path(explicit, "--config")
         if not path.is_file():
             raise ConfigError(f"Config file not found: {path}")
         return path.resolve()
 
     env_path = os.environ.get("QUADTERM_CONFIG")
     if env_path:
-        path = Path(env_path).expanduser()
+        path = _expand_user_path(env_path, "QUADTERM_CONFIG")
         if not path.is_file():
             raise ConfigError(f"QUADTERM_CONFIG points to missing file: {path}")
         return path.resolve()
@@ -153,6 +160,8 @@ def _is_bare_copilot_command(command: str) -> bool:
     if not tokens:
         return False
     first = tokens[0]
+    if os.name == "nt" and len(first) >= 2 and first[0] in {"'", '"'} and first[-1] == first[0]:
+        first = first[1:-1]
     if "/" in first or "\\" in first:
         return False
     return first.lower() in {"copilot", "copilot.exe", "copilot.cmd"}
@@ -171,10 +180,13 @@ def _resolve_cwd(
     stripped = raw_cwd.strip()
     if not stripped:
         return default_dir
-    path = Path(os.path.expandvars(stripped)).expanduser()
+    path = _expand_user_path(os.path.expandvars(stripped), field_label)
     if not path.is_absolute():
         path = base_dir / path
-    return path.resolve()
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ConfigError(f"{field_label}: cannot resolve {path}: {exc}") from exc
 
 
 def _parse_pane_table(
@@ -242,9 +254,8 @@ def load_config(
     if config_path is not None:
         relative_base = config_path.parent
         try:
-            with config_path.open("rb") as fh:
-                data = tomllib.load(fh)
-        except (OSError, tomllib.TOMLDecodeError) as exc:
+            data = tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Failed to parse {config_path}: {exc}") from exc
 
         default_dir = _resolve_cwd(
@@ -283,6 +294,15 @@ def load_config(
             raise ConfigError("--cwd must not be empty")
         override_path = _resolve_cwd(raw_override, base_cwd, default_dir, "--cwd")
         panes = [replace(pane, cwd=override_path) for pane in panes]
+
+    for idx, pane in enumerate(panes, start=1):
+        label = "--cwd" if cwd_override is not None else f"pane {idx} cwd"
+        try:
+            is_directory = pane.cwd.is_dir()
+        except OSError as exc:
+            raise ConfigError(f"{label}: cannot check directory {pane.cwd}: {exc}") from exc
+        if not is_directory:
+            raise ConfigError(f"{label}: not an existing directory: {pane.cwd}")
 
     return QuadtermConfig(
         panes=(panes[0], panes[1], panes[2], panes[3]),

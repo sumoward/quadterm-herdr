@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -136,6 +137,46 @@ def test_config_without_cwd_defaults_to_home_dir(tmp_path: Path):
     assert all(p.cwd == Path.home().resolve() for p in cfg.panes)
 
 
+def test_config_accepts_utf8_bom(tmp_path: Path):
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_text('[[pane]]\nname = "café"\n', encoding="utf-8-sig")
+    assert config.load_config(explicit=cfg_file).panes[0].name == "café"
+
+
+@pytest.mark.parametrize("command", ['"copilot" --help', '"copilot.cmd" --help', "'copilot.exe'"])
+def test_windows_quoted_bare_copilot_is_detected(monkeypatch: pytest.MonkeyPatch, command: str):
+    monkeypatch.setattr(config, "os", SimpleNamespace(name="nt"))
+    assert config._is_bare_copilot_command(command)
+    assert not config._is_bare_copilot_command(r'"C:\Program Files\Copilot\copilot.exe" --help')
+
+
+def test_unresolvable_tilde_cwd_reports_config_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def missing_home(self):
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "expanduser", missing_home)
+    with pytest.raises(config.ConfigError, match="--cwd: cannot expand"):
+        config.load_config(cwd=tmp_path, cwd_override="~missing-user")
+
+
+@pytest.mark.parametrize("source", ["top-level", "pane", "flag"])
+@pytest.mark.parametrize("is_file", [False, True])
+def test_effective_cwd_must_be_an_existing_directory(tmp_path: Path, source: str, is_file: bool):
+    invalid = tmp_path / "not-a-directory"
+    if is_file:
+        invalid.touch()
+    cfg_file = tmp_path / "quadterm.toml"
+    prefix = "[[pane]]\n" if source == "pane" else ""
+    cfg_file.write_text(
+        "" if source == "flag" else f'{prefix}cwd = "{invalid.name}"\n', encoding="utf-8"
+    )
+    override = invalid.name if source == "flag" else None
+    with pytest.raises(config.ConfigError, match="not an existing directory"):
+        config.load_config(explicit=cfg_file, cwd=tmp_path, cwd_override=override)
+
+
 def test_top_level_cwd_sets_all_panes_and_per_pane_cwd_overrides(tmp_path: Path):
     shared_dir = tmp_path / "shared"
     pane_dir = tmp_path / "custom"
@@ -164,6 +205,10 @@ cwd = "custom"
 
 def test_cwd_expands_tilde_and_env_vars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("QT_TEST_ROOT", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / "projects").mkdir()
+    (tmp_path / "notes").mkdir()
     cfg_file = tmp_path / "quadterm.toml"
     cfg_file.write_text(
         """\
@@ -219,6 +264,9 @@ def test_init_config_creates_valid_starter_and_is_idempotent(
 ):
     user_dir = tmp_path / "user-cfg"
     monkeypatch.setattr(config, "user_config_dir", lambda: user_dir)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / "projects").mkdir()
 
     path, created = config.init_config()
     assert created is True
