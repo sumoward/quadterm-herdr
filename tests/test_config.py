@@ -116,3 +116,14 @@ def test_shell_only_overrides_all_commands(tmp_path: Path):
     cfg_file.write_text('[[pane]]\nname = "dev"\ncommand = "copilot"\n', encoding="utf-8")
     cfg = config.load_config(explicit=cfg_file, shell_only=True, copilot_available=True)
     assert all(p.command == "" and p.uses_shell_fallback for p in cfg.panes)
+
+
+def test_explicit_copilot_path_preserved_when_not_on_path(tmp_path: Path):
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_text(
+        '[[pane]]\nname = "custom"\ncommand = "/opt/copilot/bin/copilot --model gpt-5"\n',
+        encoding="utf-8",
+    )
+    cfg = config.load_config(explicit=cfg_file, copilot_available=False)
+    assert cfg.panes[0].command == "/opt/copilot/bin/copilot --model gpt-5"
+    assert not cfg.panes[0].uses_shell_fallback

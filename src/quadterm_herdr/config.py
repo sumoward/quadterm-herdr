@@ -83,7 +83,8 @@ def find_config_path(
     return None
 
 
-def _is_copilot_command(command: str) -> bool:
+def _is_bare_copilot_command(command: str) -> bool:
+    """Return True if the command invokes bare `copilot` via PATH (not an explicit path)."""
     stripped = command.strip()
     if not stripped:
         return False
@@ -93,8 +94,10 @@ def _is_copilot_command(command: str) -> bool:
         tokens = stripped.split()
     if not tokens:
         return False
-    first = Path(tokens[0]).name.lower()
-    return first in {"copilot", "copilot.exe", "copilot.cmd"}
+    first = tokens[0]
+    if "/" in first or "\\" in first:
+        return False
+    return first.lower() in {"copilot", "copilot.exe", "copilot.cmd"}
 
 
 def _resolve_cwd(raw_cwd: Any, base_dir: Path, pane_index: int) -> Path:
@@ -140,7 +143,7 @@ def _parse_pane_table(
     if shell_only:
         return PaneSpec(name=name, command="", cwd=cwd, uses_shell_fallback=True)
 
-    if _is_copilot_command(configured_cmd) and not copilot_available:
+    if _is_bare_copilot_command(configured_cmd) and not copilot_available:
         return PaneSpec(name=name, command="", cwd=cwd, uses_shell_fallback=True)
 
     return PaneSpec(name=name, command=configured_cmd, cwd=cwd, uses_shell_fallback=False)
