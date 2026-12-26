@@ -26,10 +26,13 @@ def test_detect_platform_key_unsupported():
         binary.detect_platform_key("FreeBSD", "x86_64")
 
 
-def test_ensure_herdr_binary_explicit_override(tmp_path: Path):
+def test_ensure_herdr_binary_explicit_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     fake_bin = tmp_path / "herdr"
     fake_bin.write_bytes(b"#!/bin/sh\n")
-    assert binary.ensure_herdr_binary(herdr_bin=fake_bin) == fake_bin
+    monkeypatch.chdir(tmp_path)
+    resolved = binary.ensure_herdr_binary(herdr_bin="./herdr")
+    assert resolved.is_absolute()
+    assert resolved == fake_bin.resolve()
 
 
 def test_ensure_herdr_binary_explicit_missing(tmp_path: Path):

@@ -205,7 +205,7 @@ def ensure_herdr_binary(
     """Locate or download and verify the Herdr binary, returning its executable path."""
     explicit = herdr_bin or os.environ.get("QUADTERM_HERDR_BIN")
     if explicit:
-        explicit_path = Path(explicit).expanduser()
+        explicit_path = Path(explicit).expanduser().resolve()
         if not explicit_path.is_file():
             raise BinaryError(f"Configured Herdr binary does not exist: {explicit_path}")
         return explicit_path
