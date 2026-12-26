@@ -49,6 +49,24 @@ def test_doctor_does_not_download_or_suggest_fallback_for_empty_cache(monkeypatc
     assert captured.err == ""
 
 
+def test_doctor_reports_bundled_binary_without_downloading(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(binary, "__file__", str(tmp_path / "binary.py"))
+    exe = tmp_path / "_bundled" / "windows-x86_64" / "herdr.exe"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    monkeypatch.setattr(binary, "_download_url", lambda *_: pytest.fail("unexpected download"))
+
+    def is_running(herdr_bin, session, *, env):
+        assert herdr_bin == exe
+        return False
+
+    monkeypatch.setattr(cli, "is_session_running", is_running)
+    assert cli.main(["--doctor"]) == 0
+    captured = capsys.readouterr()
+    assert f"herdr binary:   {exe}" in captured.out
+    assert captured.err == ""
+
+
 @pytest.mark.parametrize("doctor", [False, True])
 @pytest.mark.parametrize("location", ["explicit", "cache directory", "cached executable"])
 def test_inaccessible_herdr_path_suggests_fallback(

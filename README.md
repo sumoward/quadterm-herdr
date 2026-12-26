@@ -6,7 +6,7 @@ Shares the same `quadterm.toml` config format and command-line shape as `quadter
 
 ## Install
 
-Requires Python 3.10 or newer and an interactive terminal. **You do not need Rust or Cargo installed**: the Python package fetches the prebuilt Herdr executable on the first launch.
+Requires Python 3.10 or newer and an interactive terminal. **You do not need Rust or Cargo installed**: the wrapper uses a prebuilt Herdr executable.
 
 Install from GitHub (requires Git):
 
@@ -26,6 +26,30 @@ If you already have the wheel:
 python -m pip install dist/quadterm_herdr-0.1.0-py3-none-any.whl
 ```
 
+### Windows x86-64 wheel with Herdr bundled
+
+If your machine cannot reach GitHub Releases, get the `py3-none-win_amd64` wheel from a successful `main` branch [`windows-wheel` run](https://github.com/sumoward/quadterm-herdr/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess), or build it below. Copy the wheel to the Windows machine and install it from PowerShell:
+
+```powershell
+python -m pip install .\quadterm_herdr-0.1.0-py3-none-win_amd64.whl
+```
+
+It includes the official Herdr v0.9.5 executable, its ConPTY runtime, and the corresponding license and notices. The wrapper prefers bundled Herdr over the cache and does not download it on first run. `--herdr-bin`, `QUADTERM_HERDR_BIN`, and a binary found with `--use-system-herdr` still take precedence. The regular wheel and source distribution continue to download Herdr when no other executable is available. Bundling does not bypass Windows policies that block execution of the upstream binary.
+
+For a completely offline install on Python 3.10, also bring a compatible `tomli` wheel and install with `--no-index --find-links .`. Python 3.11 and newer do not need that dependency.
+
+To build the bundled wheel from a source checkout in PowerShell:
+
+```powershell
+python -m pip install build twine
+$env:QUADTERM_HERDR_BUNDLE_PLATFORM = "windows-x86_64"
+python -m build --wheel
+Remove-Item Env:QUADTERM_HERDR_BUNDLE_PLATFORM
+python -m twine check dist/*
+```
+
+On Bash, the build command is `QUADTERM_HERDR_BUNDLE_PLATFORM=windows-x86_64 python -m build --wheel`. The build verifies the official ZIP against the pinned SHA-256 digest before unpacking it. To build using a local copy of the official ZIP, set `QUADTERM_HERDR_BUNDLE_ARCHIVE` to its path; the same check applies.
+
 ## Quick start
 
 ```bash
@@ -34,7 +58,7 @@ quadterm-herdr
 
 On first run, `quadterm-herdr`:
 
-1. Downloads the official, unmodified [Herdr v0.9.5](https://github.com/herdrdev/herdr/releases/tag/v0.9.5) asset for your platform, verifies its SHA-256 checksum, and caches it locally.
+1. Resolves Herdr. If a bundled or cached binary is not available and you did not select a local executable, it downloads the official, unmodified [Herdr v0.9.5](https://github.com/herdrdev/herdr/releases/tag/v0.9.5) asset for your platform, verifies its SHA-256 checksum, and caches it locally.
 2. Generates an isolated Herdr config (via `HERDR_CONFIG_PATH`, leaving your existing `~/.config/herdr/config.toml` untouched) with a dark Financial Times theme and onboarding disabled.
 3. Installs Herdr's GitHub Copilot CLI session hook (`herdr integration install copilot`) when `copilot` and `~/.copilot` (or `COPILOT_HOME`) are present. No other agent integrations are touched.
 4. Opens a 2x2 four-pane Herdr session (`quadterm`) in your home folder (`~` on Linux/macOS, `%USERPROFILE%` on Windows) by default, running `copilot` in each pane or falling back automatically to your default shell (`$SHELL` on Linux/macOS, `pwsh.exe` / `powershell.exe` on Windows) when `copilot` is not installed.
@@ -103,8 +127,8 @@ quadterm-herdr --cwd DIR        Open all 4 panes in DIR (overrides quadterm.toml
 quadterm-herdr --init-config    Create a starter quadterm.toml in your user config folder and print its path
 quadterm-herdr --shell-only     Start plain shells in all 4 panes (skip copilot)
 quadterm-herdr --no-attach      Create/layout the 4 panes without attaching
-quadterm-herdr --herdr-bin PATH Use a specific Herdr binary instead of cached v0.9.5
-quadterm-herdr --use-system-herdr Prefer a herdr binary on PATH over cached v0.9.5
+quadterm-herdr --herdr-bin PATH Use a specific Herdr binary instead of bundled or cached Herdr
+quadterm-herdr --use-system-herdr Prefer a herdr binary on PATH over bundled or cached Herdr
 quadterm-herdr --no-copilot-hook Skip automatic Copilot hook installation
 quadterm-herdr --setup-copilot  Install Herdr's GitHub Copilot CLI hook and exit
 quadterm-herdr --doctor         Show platform, Herdr binary, Copilot CLI, and config status
@@ -129,7 +153,7 @@ The cached binary is under `herdr/0.9.5/<platform>/` within the cache root and i
 
 ## Troubleshooting
 
-- **Not sure what the wrapper found?** Run `quadterm-herdr --doctor` to check the platform, cached executable, Copilot availability, resolved config, and session state. It does not download Herdr. Use `--print-config` to inspect just the pane configuration.
+- **Not sure what the wrapper found?** Run `quadterm-herdr --doctor` to check the platform, resolved Herdr executable, Copilot availability, resolved config, and session state. It does not download Herdr. Use `--print-config` to inspect just the pane configuration.
 - **Download unavailable or checksum mismatch?** Check network access to GitHub Releases. The wrapper refuses to install an asset that fails SHA-256 verification. If you already have a trusted, compatible Herdr executable, pass `--herdr-bin PATH`, set `QUADTERM_HERDR_BIN`, or use `--use-system-herdr` to prefer the executable on `PATH`.
 - **The Rust executable is blocked or unsupported?** The upstream Windows binary is unsigned, so SmartScreen or organizational policy may block it. If you cannot download or run Herdr, use the pure-Python sibling [sumoward/quadterm](https://github.com/sumoward/quadterm). It has the same four-pane command shape and accepts the same `quadterm.toml`, without downloading Herdr. Install it from GitHub and run `quadterm`:
 
