@@ -1,0 +1,127 @@
+"""Unit tests for Herdr config generation and 4-pane 2x2 orchestration."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from quadterm_herdr import config, herdr_config, launcher
+
+
+def test_ensure_herdr_config_writes_ft_theme(tmp_path: Path):
+    cfg_path = herdr_config.ensure_herdr_config(config_dir=tmp_path)
+    assert cfg_path.is_file()
+    text = cfg_path.read_text(encoding="utf-8")
+    assert "onboarding = false" in text
+    assert "#fff1e5" in text  # FT paper text
+    assert "#990f3d" in text  # FT claret
+    assert "#0d7680" in text  # FT teal
+
+
+def test_build_herdr_env_isolates_config_and_clears_inherited_vars(tmp_path: Path):
+    base = {
+        "PATH": "/usr/bin",
+        "HERDR_SOCKET_PATH": "/tmp/old.sock",
+        "HERDR_PANE_ID": "w1:p1",
+        "HERDR_SESSION": "other",
+    }
+    cfg_path = tmp_path / "herdr-config.toml"
+    env = launcher.build_herdr_env(cfg_path, base_env=base)
+    assert env["HERDR_CONFIG_PATH"] == str(cfg_path)
+    assert "HERDR_SOCKET_PATH" not in env
+    assert "HERDR_PANE_ID" not in env
+    assert "HERDR_SESSION" not in env
+
+
+def test_setup_four_panes_builds_2x2_grid_and_runs_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cfg = config.load_config(cwd=tmp_path, copilot_available=True)
+    calls: list[list[str]] = []
+
+    def fake_run(herdr_bin: Path, args: list[str], *, env, check=True, timeout=30.0):
+        calls.append(args)
+        if args[-2:] == ["pane", "list"]:
+            out = json.dumps({"result": {"panes": []}})
+        elif args[-2:] == ["--label", "quadterm"] or "workspace" in args:
+            out = json.dumps({"result": {"root_pane": {"pane_id": "w1:p1"}}})
+        elif "split" in args:
+            split_num = sum(1 for c in calls if "split" in c) + 1
+            out = json.dumps({"result": {"pane": {"pane_id": f"w1:p{split_num}"}}})
+        else:
+            out = json.dumps({"ok": True})
+        return subprocess.CompletedProcess([str(herdr_bin), *args], 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    pane_ids = launcher._setup_four_panes(
+        Path("/fake/herdr"), "quadterm", cfg, env={"HERDR_CONFIG_PATH": "/fake/cfg.toml"}
+    )
+    assert pane_ids == ("w1:p1", "w1:p2", "w1:p3", "w1:p4")
+
+    splits = [c for c in calls if "split" in c]
+    assert len(splits) == 3
+    # p0 split right -> p1, p0 split down -> p2, p1 split down -> p3
+    assert splits[0][4:7] == ["w1:p1", "--direction", "right"]
+    assert splits[1][4:7] == ["w1:p1", "--direction", "down"]
+    assert splits[2][4:7] == ["w1:p2", "--direction", "down"]
+
+    renames = [c for c in calls if "rename" in c]
+    assert len(renames) == 4
+    assert [r[-1] for r in renames] == ["pane-1", "pane-2", "pane-3", "pane-4"]
+
+    runs = [c for c in calls if "run" in c]
+    assert len(runs) == 4
+    assert all(r[-1] == "copilot" for r in runs)
+
+
+def test_copilot_integration_skips_when_copilot_missing(tmp_path: Path):
+    res = launcher.ensure_copilot_integration(
+        Path("/fake/herdr"), env={}, copilot_available=False
+    )
+    assert not res.installed
+    assert "not found" in res.message
+
+
+def test_copilot_integration_installs_only_copilot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cdir = tmp_path / ".copilot"
+    cdir.mkdir()
+    seen: list[list[str]] = []
+
+    def fake_run(herdr_bin: Path, args: list[str], *, env, check=True, timeout=30.0):
+        seen.append(args)
+        return subprocess.CompletedProcess([str(herdr_bin), *args], 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+    res = launcher.ensure_copilot_integration(
+        Path("/fake/herdr"),
+        env={"COPILOT_HOME": str(cdir)},
+        copilot_available=True,
+    )
+    assert res.installed
+    assert seen == [["integration", "install", "copilot"]]
+
+
+def test_is_session_running_parses_status_line(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(
+        launcher,
+        "_run_herdr",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a[1], 0, stdout="status: not running\nsocket: /tmp/x.sock\n", stderr=""
+        ),
+    )
+    assert not launcher.is_session_running(Path("/fake/herdr"), "quadterm", env={})
+
+    monkeypatch.setattr(
+        launcher,
+        "_run_herdr",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a[1], 0, stdout="status: running\nsocket: /tmp/x.sock\n", stderr=""
+        ),
+    )
+    assert launcher.is_session_running(Path("/fake/herdr"), "quadterm", env={})

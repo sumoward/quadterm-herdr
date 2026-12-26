@@ -1,0 +1,27 @@
+# Example quadterm.toml (shared format between quadterm and quadterm-herdr)
+# Place in your current directory (./quadterm.toml) or user config dir:
+#   Linux/macOS: ~/.config/quadterm/quadterm.toml
+#   Windows:     %APPDATA%\quadterm\quadterm.toml
+#
+# Omit `command` to launch GitHub Copilot CLI (`copilot`), falling back to your
+# default shell automatically when `copilot` is not installed.
+
+[[pane]]
+name = "pane-1"
+command = "copilot"
+cwd = "."
+
+[[pane]]
+name = "pane-2"
+command = "copilot"
+cwd = "."
+
+[[pane]]
+name = "pane-3"
+command = "copilot"
+cwd = "."
+
+[[pane]]
+name = "pane-4"
+command = "copilot"
+cwd = "."

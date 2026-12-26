@@ -1,0 +1,74 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "quadterm-herdr"
+version = "0.1.0"
+description = "Pip-installable Python wrapper for Herdr: four-pane terminal workspace preconfigured for GitHub Copilot CLI"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+authors = [
+    { name = "Brian Ward", email = "brian.g.ward@gmail.com" },
+]
+keywords = ["terminal", "multiplexer", "herdr", "copilot", "tui", "quadterm"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Terminals",
+]
+dependencies = [
+    "tomli>=2.0.1; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "build>=1.2",
+    "twine>=5.0",
+]
+
+[project.scripts]
+quadterm-herdr = "quadterm_herdr.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/sumoward/quadterm-herdr"
+Repository = "https://github.com/sumoward/quadterm-herdr"
+"Upstream Herdr" = "https://github.com/herdrdev/herdr"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/quadterm_herdr"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/quadterm_herdr/**",
+    "tests/**",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "pyproject.toml",
+    "quadterm.example.toml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

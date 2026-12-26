@@ -1,0 +1,371 @@
+"""Herdr server lifecycle, GitHub Copilot CLI hook setup, and 2x2 four-pane layout."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from quadterm_herdr.config import QuadtermConfig
+
+DEFAULT_SESSION = "quadterm"
+SERVER_READY_TIMEOUT_SECS = 15.0
+SERVER_POLL_INTERVAL_SECS = 0.15
+
+
+class LaunchError(RuntimeError):
+    """Raised when Herdr server startup or pane layout fails."""
+
+
+@dataclass(frozen=True)
+class CopilotHookResult:
+    installed: bool
+    message: str
+
+
+def build_herdr_env(
+    herdr_config_path: Path,
+    base_env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build subprocess env targeting our isolated Herdr config and clean socket state."""
+    env = dict(base_env if base_env is not None else os.environ)
+    env["HERDR_CONFIG_PATH"] = str(herdr_config_path)
+    # Clear inherited Herdr socket/pane vars so nested invocations target our named session.
+    for key in (
+        "HERDR_SOCKET_PATH",
+        "HERDR_CLIENT_SOCKET_PATH",
+        "HERDR_PANE_ID",
+        "HERDR_TAB_ID",
+        "HERDR_WORKSPACE_ID",
+        "HERDR_SESSION",
+    ):
+        env.pop(key, None)
+    return env
+
+
+def copilot_config_dir(env: dict[str, str] | None = None) -> Path:
+    """Resolve the GitHub Copilot CLI config directory (COPILOT_HOME or ~/.copilot)."""
+    source = env if env is not None else os.environ
+    override = source.get("COPILOT_HOME")
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".copilot"
+
+
+def _run_herdr(
+    herdr_bin: Path,
+    args: list[str],
+    *,
+    env: dict[str, str],
+    check: bool = True,
+    timeout: float = 30.0,
+) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        [str(herdr_bin), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    if check and proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise LaunchError(f"herdr {' '.join(args)} failed (exit {proc.returncode}): {detail}")
+    return proc
+
+
+def _run_herdr_json(
+    herdr_bin: Path,
+    args: list[str],
+    *,
+    env: dict[str, str],
+    timeout: float = 30.0,
+) -> dict[str, Any]:
+    proc = _run_herdr(herdr_bin, args, env=env, check=True, timeout=timeout)
+    raw = proc.stdout.strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise LaunchError(f"Unexpected non-JSON output from herdr {' '.join(args)}: {raw}") from exc
+    if not isinstance(parsed, dict):
+        return {"result": parsed}
+    return parsed
+
+
+def ensure_copilot_integration(
+    herdr_bin: Path,
+    *,
+    env: dict[str, str],
+    copilot_available: bool,
+) -> CopilotHookResult:
+    """Install Herdr's GitHub Copilot CLI hook when Copilot CLI is installed and initialized."""
+    if not copilot_available:
+        return CopilotHookResult(
+            installed=False,
+            message="GitHub Copilot CLI (`copilot`) not found on PATH; panes will use your shell.",
+        )
+
+    cdir = copilot_config_dir(env)
+    if not cdir.is_dir():
+        return CopilotHookResult(
+            installed=False,
+            message=(
+                f"Copilot config directory not found at {cdir}; "
+                "run `copilot` once to initialize it, then run `quadterm-herdr --setup-copilot`."
+            ),
+        )
+
+    proc = _run_herdr(herdr_bin, ["integration", "install", "copilot"], env=env, check=False)
+    if proc.returncode == 0:
+        return CopilotHookResult(
+            installed=True,
+            message="GitHub Copilot CLI Herdr integration hook is installed.",
+        )
+    detail = (proc.stderr or proc.stdout or "").strip()
+    return CopilotHookResult(
+        installed=False,
+        message=f"Could not install Copilot integration hook: {detail}",
+    )
+
+
+def is_session_running(herdr_bin: Path, session: str, *, env: dict[str, str]) -> bool:
+    """Return True if the named Herdr session server is accepting requests."""
+    proc = _run_herdr(
+        herdr_bin,
+        ["--session", session, "status", "server"],
+        env=env,
+        check=False,
+        timeout=5.0,
+    )
+    if proc.returncode != 0:
+        return False
+    for line in proc.stdout.splitlines():
+        stripped = line.strip().lower()
+        if stripped.startswith("status:"):
+            return stripped == "status: running"
+    return False
+
+
+def stop_session(herdr_bin: Path, session: str, *, env: dict[str, str]) -> bool:
+    """Stop a running Herdr session. Returns True if a running session was stopped."""
+    if not is_session_running(herdr_bin, session, env=env):
+        return False
+    _run_herdr(herdr_bin, ["session", "stop", session], env=env, check=True, timeout=15.0)
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if not is_session_running(herdr_bin, session, env=env):
+            return True
+        time.sleep(0.1)
+    return True
+
+
+def _start_headless_server(herdr_bin: Path, session: str, *, env: dict[str, str]) -> None:
+    kwargs: dict[str, Any] = {
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        creationflags = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "DETACHED_PROCESS", 0)
+        )
+        kwargs["creationflags"] = creationflags
+    else:
+        kwargs["start_new_session"] = True
+
+    subprocess.Popen([str(herdr_bin), "--session", session, "server"], **kwargs)
+
+    deadline = time.monotonic() + SERVER_READY_TIMEOUT_SECS
+    while time.monotonic() < deadline:
+        if is_session_running(herdr_bin, session, env=env):
+            return
+        time.sleep(SERVER_POLL_INTERVAL_SECS)
+    raise LaunchError(
+        f"Timed out waiting for Herdr server (session '{session}') to become ready."
+    )
+
+
+def _extract_pane_id(payload: dict[str, Any], *, keys: tuple[str, ...]) -> str:
+    node: Any = payload.get("result", payload)
+    for key in keys:
+        if isinstance(node, dict) and key in node:
+            node = node[key]
+    if isinstance(node, str) and node:
+        return node
+    raise LaunchError(f"Could not extract pane_id from Herdr response: {payload}")
+
+
+def _list_panes(herdr_bin: Path, session: str, *, env: dict[str, str]) -> list[dict[str, Any]]:
+    data = _run_herdr_json(herdr_bin, ["--session", session, "pane", "list"], env=env)
+    result = data.get("result", data)
+    if isinstance(result, dict):
+        panes = result.get("panes", [])
+    elif isinstance(result, list):
+        panes = result
+    else:
+        panes = []
+    return [p for p in panes if isinstance(p, dict)]
+
+
+def _setup_four_panes(
+    herdr_bin: Path,
+    session: str,
+    config: QuadtermConfig,
+    *,
+    env: dict[str, str],
+) -> tuple[str, str, str, str]:
+    """Create a 2x2 grid of 4 panes, name them, and run each pane's configured command."""
+    p0_spec, p1_spec, p2_spec, p3_spec = config.panes
+
+    existing = _list_panes(herdr_bin, session, env=env)
+    if existing and existing[0].get("pane_id"):
+        p0_id = str(existing[0]["pane_id"])
+    else:
+        ws_resp = _run_herdr_json(
+            herdr_bin,
+            [
+                "--session",
+                session,
+                "workspace",
+                "create",
+                "--cwd",
+                str(p0_spec.cwd),
+                "--label",
+                session,
+                "--focus",
+            ],
+            env=env,
+        )
+        p0_id = _extract_pane_id(ws_resp, keys=("root_pane", "pane_id"))
+
+    # Top-right: split top-left right
+    p1_resp = _run_herdr_json(
+        herdr_bin,
+        [
+            "--session",
+            session,
+            "pane",
+            "split",
+            p0_id,
+            "--direction",
+            "right",
+            "--ratio",
+            "0.5",
+            "--cwd",
+            str(p1_spec.cwd),
+            "--no-focus",
+        ],
+        env=env,
+    )
+    p1_id = _extract_pane_id(p1_resp, keys=("pane", "pane_id"))
+
+    # Bottom-left: split top-left down
+    p2_resp = _run_herdr_json(
+        herdr_bin,
+        [
+            "--session",
+            session,
+            "pane",
+            "split",
+            p0_id,
+            "--direction",
+            "down",
+            "--ratio",
+            "0.5",
+            "--cwd",
+            str(p2_spec.cwd),
+            "--no-focus",
+        ],
+        env=env,
+    )
+    p2_id = _extract_pane_id(p2_resp, keys=("pane", "pane_id"))
+
+    # Bottom-right: split top-right down
+    p3_resp = _run_herdr_json(
+        herdr_bin,
+        [
+            "--session",
+            session,
+            "pane",
+            "split",
+            p1_id,
+            "--direction",
+            "down",
+            "--ratio",
+            "0.5",
+            "--cwd",
+            str(p3_spec.cwd),
+            "--no-focus",
+        ],
+        env=env,
+    )
+    p3_id = _extract_pane_id(p3_resp, keys=("pane", "pane_id"))
+
+    pane_ids = (p0_id, p1_id, p2_id, p3_id)
+    for pane_id, spec in zip(pane_ids, config.panes, strict=True):
+        _run_herdr(
+            herdr_bin,
+            ["--session", session, "pane", "rename", pane_id, spec.name],
+            env=env,
+            check=False,
+        )
+        if spec.command:
+            _run_herdr(
+                herdr_bin,
+                ["--session", session, "pane", "run", pane_id, spec.command],
+                env=env,
+                check=True,
+            )
+
+    return pane_ids
+
+
+def launch_quadterm(
+    *,
+    herdr_bin: Path,
+    herdr_config_path: Path,
+    config: QuadtermConfig,
+    session: str = DEFAULT_SESSION,
+    fresh: bool = False,
+    no_attach: bool = False,
+    install_copilot_hook: bool = True,
+    status_stream=None,
+) -> int:
+    """Start (or reattach to) the 4-pane Herdr session and return the exit code."""
+    stream = status_stream if status_stream is not None else sys.stderr
+    env = build_herdr_env(herdr_config_path)
+
+    for warning in config.warnings:
+        print(f"Warning: {warning}", file=stream)
+
+    if install_copilot_hook and config.copilot_available:
+        hook_result = ensure_copilot_integration(
+            herdr_bin,
+            env=env,
+            copilot_available=config.copilot_available,
+        )
+        if not hook_result.installed:
+            print(f"Note: {hook_result.message}", file=stream)
+
+    running = is_session_running(herdr_bin, session, env=env)
+    if running and fresh:
+        stop_session(herdr_bin, session, env=env)
+        running = False
+
+    if not running:
+        _start_headless_server(herdr_bin, session, env=env)
+        _setup_four_panes(herdr_bin, session, config, env=env)
+
+    if no_attach:
+        return 0
+
+    proc = subprocess.run([str(herdr_bin), "--session", session], env=env)
+    return int(proc.returncode)
