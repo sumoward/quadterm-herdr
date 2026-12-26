@@ -12,6 +12,7 @@ import tempfile
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from http.client import HTTPException
 from pathlib import Path
 
 from quadterm_herdr import HERDR_VERSION
@@ -79,6 +80,10 @@ class BinaryError(RuntimeError):
 
 class UnsupportedPlatformError(BinaryError):
     """Raised when no upstream Herdr release binary exists for this OS/architecture."""
+
+
+class BinaryNotCachedError(BinaryError):
+    """Raised when a cache check finds no installed Herdr binary."""
 
 
 class ChecksumMismatchError(BinaryError):
@@ -204,36 +209,41 @@ def ensure_herdr_binary(
 ) -> Path:
     """Locate or download and verify the Herdr binary, returning its executable path."""
     explicit = herdr_bin or os.environ.get("QUADTERM_HERDR_BIN")
-    if explicit:
-        explicit_path = Path(explicit).expanduser().resolve()
-        if not explicit_path.is_file():
-            raise BinaryError(f"Configured Herdr binary does not exist: {explicit_path}")
-        return explicit_path
+    try:
+        if explicit:
+            explicit_path = Path(explicit).expanduser().resolve()
+            if not explicit_path.is_file():
+                raise BinaryError(f"Configured Herdr binary does not exist: {explicit_path}")
+            return explicit_path
 
-    if use_system:
-        found = shutil.which("herdr")
-        if found:
-            return Path(found)
+        if use_system:
+            found = shutil.which("herdr")
+            if found:
+                return Path(found)
+    except OSError as exc:
+        source = explicit or "PATH"
+        raise BinaryError(f"Could not locate Herdr binary from {source}: {exc}") from exc
 
     key = platform_key or detect_platform_key()
     if key not in HERDR_ASSETS:
         raise UnsupportedPlatformError(f"Unknown Herdr platform key: {key}")
     asset = HERDR_ASSETS[key]
 
-    root = cache_dir if cache_dir is not None else default_cache_dir()
-    install_dir = root / "herdr" / HERDR_VERSION / asset.platform_key
-
-    if install_dir.is_dir():
-        existing = _find_executable_in_dir(install_dir, asset.exe_name)
-        if existing is not None:
-            return existing
+    try:
+        root = cache_dir if cache_dir is not None else default_cache_dir()
+        install_dir = root / "herdr" / HERDR_VERSION / asset.platform_key
+        if install_dir.is_dir():
+            existing = _find_executable_in_dir(install_dir, asset.exe_name)
+            if existing is not None:
+                return existing
+    except OSError as exc:
+        raise BinaryError(f"Could not inspect the Herdr cache: {exc}") from exc
 
     if not download:
-        raise BinaryError(
+        raise BinaryNotCachedError(
             f"Herdr v{HERDR_VERSION} ({asset.platform_key}) is not cached at {install_dir}."
         )
 
-    install_dir.parent.mkdir(parents=True, exist_ok=True)
     if status_stream is not None:
         print(
             f"Downloading Herdr v{HERDR_VERSION} ({asset.platform_key})...",
@@ -241,6 +251,16 @@ def ensure_herdr_binary(
             flush=True,
         )
 
+    try:
+        return _install_herdr_binary(asset, install_dir)
+    except (OSError, HTTPException, zipfile.BadZipFile) as exc:
+        raise BinaryError(
+            f"Could not download or install {asset.filename} in {install_dir}: {exc}"
+        ) from exc
+
+
+def _install_herdr_binary(asset: HerdrAsset, install_dir: Path) -> Path:
+    install_dir.parent.mkdir(parents=True, exist_ok=True)
     staging_root = Path(tempfile.mkdtemp(prefix="quadterm-herdr-", dir=install_dir.parent))
     try:
         download_path = staging_root / asset.filename

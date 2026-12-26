@@ -1,0 +1,169 @@
+"""CLI diagnostics for Herdr availability and execution failures."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from urllib.error import URLError
+
+import pytest
+
+from quadterm_herdr import binary, cli, launcher
+
+
+@pytest.fixture(autouse=True)
+def isolate_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("QUADTERM_HERDR_BIN", raising=False)
+    monkeypatch.delenv("QUADTERM_CONFIG", raising=False)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("QUADTERM_HERDR_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("QUADTERM_HERDR_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr(binary.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(binary.platform, "machine", lambda: "AMD64")
+
+
+def assert_fallback(stderr: str) -> None:
+    assert "pure-Python sumoward/quadterm" in stderr
+    assert "https://github.com/sumoward/quadterm" in stderr
+    assert "pip install git+https://github.com/sumoward/quadterm.git" in stderr
+    assert "same command shape and quadterm.toml" in stderr
+
+
+@pytest.mark.parametrize("args", [[], ["--doctor"]])
+def test_unsupported_windows_arch_suggests_fallback(monkeypatch, capsys, args):
+    monkeypatch.setattr(binary.platform, "machine", lambda: "ARM64")
+    assert cli.main(args) == (0 if args else 1)
+    captured = capsys.readouterr()
+    assert "No prebuilt Herdr" in captured.out + captured.err
+    assert_fallback(captured.err)
+
+
+def test_doctor_does_not_download_or_suggest_fallback_for_empty_cache(monkeypatch, capsys):
+    monkeypatch.setattr(binary, "_download_url", lambda *_: pytest.fail("unexpected download"))
+    assert cli.main(["--doctor"]) == 0
+    captured = capsys.readouterr()
+    assert "windows-x86_64 (supported)" in captured.out
+    assert "not yet cached" in captured.out
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize("doctor", [False, True])
+@pytest.mark.parametrize("location", ["explicit", "cache directory", "cached executable"])
+def test_inaccessible_herdr_path_suggests_fallback(
+    tmp_path, monkeypatch, capsys, doctor, location
+):
+    args = ["--doctor"] if doctor else ["--no-attach"]
+    install_dir = tmp_path / "cache" / "herdr" / binary.HERDR_VERSION / "windows-x86_64"
+    if location == "explicit":
+        path = tmp_path / "herdr.exe"
+        args.extend(["--herdr-bin", str(path)])
+        method = "resolve"
+    elif location == "cache directory":
+        path = install_dir
+        method = "is_dir"
+    else:
+        install_dir.mkdir(parents=True)
+        path = install_dir / "herdr.exe"
+        method = "is_file"
+
+    original = getattr(Path, method)
+
+    def deny_access(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError(f"Access denied: {path}")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, deny_access)
+    monkeypatch.setattr(binary, "_download_url", lambda *_: pytest.fail("unexpected download"))
+    assert cli.main(args) == (0 if doctor else 1)
+    captured = capsys.readouterr()
+    assert f"Access denied: {path}" in captured.out + captured.err
+    assert "not yet cached" not in captured.out
+    assert_fallback(captured.err)
+
+
+@pytest.mark.parametrize("error", [URLError("network unavailable"), PermissionError("denied")])
+def test_download_failure_suggests_fallback(monkeypatch, capsys, error):
+    def fail_download(*args):
+        raise error
+
+    monkeypatch.setattr(binary, "_download_url", fail_download)
+    assert cli.main(["--no-attach"]) == 1
+    stderr = capsys.readouterr().err
+    assert "Could not download or install herdr-windows-x86_64.zip" in stderr
+    assert str(error) in stderr
+    assert_fallback(stderr)
+
+
+def test_checksum_mismatch_suggests_fallback(monkeypatch, capsys):
+    monkeypatch.setattr(binary, "_download_url", lambda url, dest: dest.write_bytes(b"bad"))
+    assert cli.main([]) == 1
+    stderr = capsys.readouterr().err
+    assert "SHA-256 mismatch for herdr-windows-x86_64.zip" in stderr
+    assert_fallback(stderr)
+
+
+@pytest.mark.parametrize("operation", ["status", "server", "attach"])
+def test_windows_execution_block_suggests_fallback(tmp_path, monkeypatch, capsys, operation):
+    exe = tmp_path / "herdr.exe"
+    exe.touch()
+
+    def blocked(*args, **kwargs):
+        raise PermissionError("[WinError 1260] This program is blocked by group policy")
+
+    cli_args = ["--herdr-bin", str(exe), "--no-copilot-hook"]
+    if operation == "status":
+        cli_args.append("--doctor")
+        monkeypatch.setattr(subprocess, "run", blocked)
+    else:
+        running = operation == "attach"
+        monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: running)
+        if running:
+            monkeypatch.setattr(subprocess, "run", blocked)
+        else:
+            monkeypatch.setattr(subprocess, "Popen", blocked)
+
+    assert cli.main(cli_args) == 1
+    stderr = capsys.readouterr().err
+    assert f"Could not execute Herdr at {exe}" in stderr
+    assert "[WinError 1260] This program is blocked by group policy" in stderr
+    assert "Traceback" not in stderr
+    assert_fallback(stderr)
+
+
+def test_attach_preserves_nonzero_exit_code_without_assuming_a_block(
+    tmp_path, monkeypatch, capsys
+):
+    exe = tmp_path / "herdr.exe"
+    exe.touch()
+    monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: True)
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1)
+    )
+
+    assert cli.main(["--herdr-bin", str(exe), "--no-copilot-hook"]) == 1
+    assert capsys.readouterr().err == ""
+
+
+def test_status_timeout_suggests_fallback(tmp_path, monkeypatch, capsys):
+    exe = tmp_path / "herdr.exe"
+    exe.touch()
+
+    def time_out(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, 5)
+
+    monkeypatch.setattr(subprocess, "run", time_out)
+    assert cli.main(["--doctor", "--herdr-bin", str(exe)]) == 1
+    stderr = capsys.readouterr().err
+    assert "timed out after 5 seconds" in stderr
+    assert_fallback(stderr)
+
+
+def test_toml_error_does_not_suggest_herdr_fallback(tmp_path, capsys):
+    (tmp_path / "quadterm.toml").write_text("not = [valid toml", encoding="utf-8")
+    assert cli.main([]) == 1
+    stderr = capsys.readouterr().err
+    assert "Failed to parse" in stderr
+    assert "sumoward/quadterm" not in stderr
