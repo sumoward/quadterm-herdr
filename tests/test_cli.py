@@ -51,9 +51,7 @@ def test_doctor_does_not_download_or_suggest_fallback_for_empty_cache(monkeypatc
 
 @pytest.mark.parametrize("doctor", [False, True])
 @pytest.mark.parametrize("location", ["explicit", "cache directory", "cached executable"])
-def test_inaccessible_herdr_path_suggests_fallback(
-    tmp_path, monkeypatch, capsys, doctor, location
-):
+def test_inaccessible_herdr_path_suggests_fallback(tmp_path, monkeypatch, capsys, doctor, location):
     args = ["--doctor"] if doctor else ["--no-attach"]
     install_dir = tmp_path / "cache" / "herdr" / binary.HERDR_VERSION / "windows-x86_64"
     if location == "explicit":
@@ -133,15 +131,11 @@ def test_windows_execution_block_suggests_fallback(tmp_path, monkeypatch, capsys
     assert_fallback(stderr)
 
 
-def test_attach_preserves_nonzero_exit_code_without_assuming_a_block(
-    tmp_path, monkeypatch, capsys
-):
+def test_attach_preserves_nonzero_exit_code_without_assuming_a_block(tmp_path, monkeypatch, capsys):
     exe = tmp_path / "herdr.exe"
     exe.touch()
     monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: True)
-    monkeypatch.setattr(
-        subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1)
-    )
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1))
 
     assert cli.main(["--herdr-bin", str(exe), "--no-copilot-hook"]) == 1
     assert capsys.readouterr().err == ""

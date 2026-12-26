@@ -80,9 +80,7 @@ command = "copilot"
     assert cfg.panes[3].name == "pane-4"
 
 
-def test_user_config_dir_used_when_no_cwd_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_user_config_dir_used_when_no_cwd_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("QUADTERM_CONFIG", raising=False)
     user_dir = tmp_path / "user-cfg"
     user_dir.mkdir()
@@ -245,3 +243,22 @@ def test_init_config_creates_valid_starter_and_is_idempotent(
     assert created2 is False
     assert path2 == path
     assert path.read_text(encoding="utf-8") == 'cwd = "/custom"\n'
+
+
+def test_load_config_accepts_utf8_bom(tmp_path: Path):
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_bytes('\ufeff[[pane]]\nname = "bom-pane"\n'.encode("utf-8"))
+    cfg = config.load_config(explicit=cfg_file, copilot_available=True)
+    assert cfg.panes[0].name == "bom-pane"
+
+
+def test_load_config_rejects_unknown_keys(tmp_path: Path):
+    bad_top = tmp_path / "bad-top.toml"
+    bad_top.write_text('unknown_key = "x"\n', encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="unknown setting 'unknown_key'"):
+        config.load_config(explicit=bad_top, copilot_available=True)
+
+    bad_pane = tmp_path / "bad-pane.toml"
+    bad_pane.write_text('[[pane]]\ncomand = "copilot"\n', encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="unknown key 'comand'"):
+        config.load_config(explicit=bad_pane, copilot_available=True)

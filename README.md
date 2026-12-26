@@ -8,21 +8,37 @@ Shares the same `quadterm.toml` config format and command-line shape as `quadter
 
 Requires Python 3.10 or newer and an interactive terminal. **You do not need Rust or Cargo installed**: the Python package fetches the prebuilt Herdr executable on the first launch.
 
-Install from GitHub (requires Git):
+### Windows (PowerShell)
+
+```powershell
+py -m pip install quadterm-herdr
+py -m quadterm_herdr
+```
+
+`quadterm-herdr` on its own also works if Python's `Scripts` folder is on your `PATH`.
+
+### Linux, macOS, and WSL
+
+```bash
+python3 -m venv ~/.venvs/quadterm-herdr
+~/.venvs/quadterm-herdr/bin/pip install quadterm-herdr
+~/.venvs/quadterm-herdr/bin/quadterm-herdr
+```
+
+On Debian/Ubuntu, if creating the virtual environment fails, install `python3-venv` first (`sudo apt install python3-venv`).
+
+### Install from GitHub or a local checkout
+
+If `quadterm-herdr` is not yet on PyPI or you want the latest development code:
 
 ```bash
 python -m pip install git+https://github.com/sumoward/quadterm-herdr.git
 ```
 
-Or install from a local checkout:
+Or from a local checkout or built wheel:
 
 ```bash
 python -m pip install .
-```
-
-If you already have the wheel:
-
-```bash
 python -m pip install dist/quadterm_herdr-0.1.0-py3-none-any.whl
 ```
 
@@ -39,7 +55,7 @@ On first run, `quadterm-herdr`:
 3. Installs Herdr's GitHub Copilot CLI session hook (`herdr integration install copilot`) when `copilot` and `~/.copilot` (or `COPILOT_HOME`) are present. No other agent integrations are touched.
 4. Opens a 2x2 four-pane Herdr session (`quadterm`) in your home folder (`~` on Linux/macOS, `%USERPROFILE%` on Windows) by default, running `copilot` in each pane or falling back automatically to your default shell (`$SHELL` on Linux/macOS, `pwsh.exe` / `powershell.exe` on Windows) when `copilot` is not installed.
 
-Detach with `Ctrl+b`, then `q`, and reattach by running `quadterm-herdr` again. To change the default opening folder permanently, run `quadterm-herdr --init-config`, open the printed `quadterm.toml`, and set top-level `cwd`; for a one-off launch, pass `--cwd DIR` (with `--fresh` if a session is already running). To start with plain shells even if Copilot is installed, run `quadterm-herdr --shell-only` for a new session, or `quadterm-herdr --shell-only --fresh` to replace the existing one.
+Detach with `Ctrl+b`, then `q`, and reattach by running `quadterm-herdr` again. Inside Herdr, use `Ctrl+b` followed by arrow keys (or mouse clicks) to move between panes, `Ctrl+b` then `z` to zoom a pane, and see [Herdr's documentation](https://github.com/herdrdev/herdr#readme) for the full keybinding reference. To change the default opening folder permanently, run `quadterm-herdr --init-config`, open the printed `quadterm.toml`, and set top-level `cwd`; for a one-off launch, pass `--cwd DIR` (with `--fresh` if a session is already running). To start with plain shells even if Copilot is installed, run `quadterm-herdr --shell-only` for a new session, or `quadterm-herdr --shell-only --fresh` to replace the existing one.
 
 ## Configuration (`quadterm.toml`)
 
@@ -157,6 +173,6 @@ twine upload dist/*
 
 ## Credits & License
 
-Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
+Licensed under the [Apache License 2.0](https://github.com/sumoward/quadterm-herdr/blob/main/LICENSE). See [NOTICE](https://github.com/sumoward/quadterm-herdr/blob/main/NOTICE) for attribution.
 
 `quadterm-herdr` wraps [Herdr](https://github.com/herdrdev/herdr) by the Herdr authors (Apache-2.0). Herdr is not affiliated with or endorsed by this project.

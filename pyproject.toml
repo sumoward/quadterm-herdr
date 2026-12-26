@@ -11,7 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 authors = [
-    { name = "Brian Ward", email = "brian.g.ward@gmail.com" },
+    { name = "sumoward" },
 ]
 keywords = ["terminal", "multiplexer", "herdr", "copilot", "tui", "quadterm"]
 classifiers = [
@@ -47,6 +47,8 @@ quadterm-herdr = "quadterm_herdr.cli:main"
 [project.urls]
 Homepage = "https://github.com/sumoward/quadterm-herdr"
 Repository = "https://github.com/sumoward/quadterm-herdr"
+Documentation = "https://github.com/sumoward/quadterm-herdr#readme"
+Issues = "https://github.com/sumoward/quadterm-herdr/issues"
 "Upstream Herdr" = "https://github.com/herdrdev/herdr"
 
 [tool.hatch.build.targets.wheel]

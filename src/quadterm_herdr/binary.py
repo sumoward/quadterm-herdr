@@ -269,8 +269,7 @@ def _install_herdr_binary(asset: HerdrAsset, install_dir: Path) -> Path:
         actual_sha = sha256_file(download_path)
         if actual_sha.lower() != asset.sha256.lower():
             raise ChecksumMismatchError(
-                f"SHA-256 mismatch for {asset.filename}: "
-                f"expected {asset.sha256}, got {actual_sha}"
+                f"SHA-256 mismatch for {asset.filename}: expected {asset.sha256}, got {actual_sha}"
             )
 
         payload_dir = staging_root / "payload"
