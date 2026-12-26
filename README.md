@@ -37,11 +37,13 @@ On first run, `quadterm-herdr`:
 1. Downloads the official, unmodified [Herdr v0.9.5](https://github.com/herdrdev/herdr/releases/tag/v0.9.5) asset for your platform, verifies its SHA-256 checksum, and caches it locally.
 2. Generates an isolated Herdr config (via `HERDR_CONFIG_PATH`, leaving your existing `~/.config/herdr/config.toml` untouched) with a dark Financial Times theme and onboarding disabled.
 3. Installs Herdr's GitHub Copilot CLI session hook (`herdr integration install copilot`) when `copilot` and `~/.copilot` (or `COPILOT_HOME`) are present. No other agent integrations are touched.
-4. Opens a 2x2 four-pane Herdr session (`quadterm`), running `copilot` in each pane or falling back automatically to your default shell (`$SHELL` on Linux/macOS, `pwsh.exe` / `powershell.exe` on Windows) when `copilot` is not installed.
+4. Opens a 2x2 four-pane Herdr session (`quadterm`) in your home folder (`~` on Linux/macOS, `%USERPROFILE%` on Windows) by default, running `copilot` in each pane or falling back automatically to your default shell (`$SHELL` on Linux/macOS, `pwsh.exe` / `powershell.exe` on Windows) when `copilot` is not installed.
 
-Detach with `Ctrl+b`, then `q`, and reattach by running `quadterm-herdr` again. To start with plain shells even if Copilot is installed, run `quadterm-herdr --shell-only` for a new session, or `quadterm-herdr --shell-only --fresh` to replace the existing one.
+Detach with `Ctrl+b`, then `q`, and reattach by running `quadterm-herdr` again. To change the default opening folder permanently, run `quadterm-herdr --init-config`, open the printed `quadterm.toml`, and set top-level `cwd`; for a one-off launch, pass `--cwd DIR` (with `--fresh` if a session is already running). To start with plain shells even if Copilot is installed, run `quadterm-herdr --shell-only` for a new session, or `quadterm-herdr --shell-only --fresh` to replace the existing one.
 
 ## Configuration (`quadterm.toml`)
+
+Run `quadterm-herdr --init-config` to create a commented starter `quadterm.toml` in your user config folder and print its path so you can open and edit it right away.
 
 `quadterm-herdr` looks for `quadterm.toml` in:
 
@@ -52,40 +54,43 @@ Detach with `Ctrl+b`, then `q`, and reattach by running `quadterm-herdr` again. 
    - Linux / macOS: `~/.config/quadterm/quadterm.toml` (or `$XDG_CONFIG_HOME/quadterm/quadterm.toml`)
    - Windows: `%APPDATA%\quadterm\quadterm.toml`
 
+Set top-level `cwd` above the first `[[pane]]` to change the default opening folder for all four panes (defaults to your home folder: `~` on Linux/macOS, your user folder `%USERPROFILE%` on Windows).
+
 Each `[[pane]]` table describes one pane, in order: top left, top right, bottom left, bottom right. All fields are optional:
 
 | Field | Meaning | Default |
 | --- | --- | --- |
+| `cwd` (top-level) | Opening folder for all four panes | Your home folder (`~` / `%USERPROFILE%`) |
 | `name` | Pane title | `pane-N` |
 | `command` | Command to run in the pane's shell | `copilot`, or an interactive shell if Copilot is not found |
-| `cwd` | Working directory for the pane | The config file's directory, or the invocation directory if no config is used |
+| `cwd` (per-pane) | Working directory for this pane | Top-level `cwd`, or your home folder if neither is set |
 
-Relative `cwd` paths are resolved from the directory containing `quadterm.toml`. For literal Windows paths with backslashes, use single-quoted TOML strings (for example, `cwd = 'C:\Projects\example'`).
+`~` and environment variables (`$VAR` / `%VAR%`) are expanded in `cwd`. Relative `cwd` paths in `quadterm.toml` are resolved from the directory containing `quadterm.toml`; relative `--cwd` paths on the command line are resolved from your current directory. For literal Windows paths with backslashes, use single-quoted TOML strings (for example, `cwd = 'C:\Projects\example'`).
 
 Example `quadterm.toml`:
 
 ```toml
+# Opening folder for all panes (default: your home folder). Keep above the first [[pane]].
+cwd = "~/projects"
+
 [[pane]]
 name = "Copilot"
-cwd = "."
 
 [[pane]]
 name = "Build"
 command = "echo Ready to build"
-cwd = "."
 
 [[pane]]
 name = "Tests"
 command = "echo Ready to test"
-cwd = "."
+cwd = "~/projects/tests"
 
 [[pane]]
 name = "Notes"
 command = "echo Ready for notes"
-cwd = "."
 ```
 
-If fewer than four entries are defined, the remaining panes use defaults. Extra entries are ignored with a warning on launch. If `copilot` is not on `PATH`, panes configured to invoke it by name fall back to the default shell; other configured commands still run. Use `--print-config` to inspect the resolved layout. Run `--fresh` after editing the file to apply changes to a session that already exists.
+If fewer than four entries are defined, the remaining panes use defaults. Extra entries are ignored with a warning on launch. If `copilot` is not on `PATH`, panes configured to invoke it by name fall back to the default shell; other configured commands still run. Use `--print-config` to inspect the resolved layout. Run `--fresh` after editing the file or changing `--cwd` to apply changes to a session that already exists.
 
 ## CLI options
 
@@ -94,6 +99,8 @@ quadterm-herdr                  Launch or reattach to the 4-pane Herdr session
 quadterm-herdr --fresh          Stop existing session and recreate all 4 panes
 quadterm-herdr --session NAME   Use a custom Herdr session name (default: quadterm)
 quadterm-herdr --config PATH    Use a specific quadterm.toml file
+quadterm-herdr --cwd DIR        Open all 4 panes in DIR (overrides quadterm.toml)
+quadterm-herdr --init-config    Create a starter quadterm.toml in your user config folder and print its path
 quadterm-herdr --shell-only     Start plain shells in all 4 panes (skip copilot)
 quadterm-herdr --no-attach      Create/layout the 4 panes without attaching
 quadterm-herdr --herdr-bin PATH Use a specific Herdr binary instead of cached v0.9.5

@@ -1,27 +1,32 @@
 # Example quadterm.toml (shared format between quadterm and quadterm-herdr)
-# Place in your current directory (./quadterm.toml) or user config dir:
+# Run `quadterm-herdr --init-config` to create a starter file in your user config folder:
 #   Linux/macOS: ~/.config/quadterm/quadterm.toml
 #   Windows:     %APPDATA%\quadterm\quadterm.toml
+# Or place a project-specific quadterm.toml in your current directory (./quadterm.toml).
 #
+# In folders, ~ means your home folder. Environment variables ($VAR / %VAR%) are expanded.
+# On Windows, put literal paths with backslashes in 'single quotes'.
+
+# Default opening folder for all four panes (default: your home folder).
+# Keep this above the first [[pane]].
+cwd = "~/projects"
+
 # Omit `command` to launch GitHub Copilot CLI (`copilot`), falling back to your
 # default shell automatically when `copilot` is not installed.
+# A pane's own `cwd` overrides the top-level `cwd` above.
 
 [[pane]]
 name = "pane-1"
 command = "copilot"
-cwd = "."
 
 [[pane]]
 name = "pane-2"
 command = "copilot"
-cwd = "."
 
 [[pane]]
 name = "pane-3"
 command = "copilot"
-cwd = "."
 
 [[pane]]
 name = "pane-4"
 command = "copilot"
-cwd = "."
