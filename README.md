@@ -28,7 +28,7 @@ python -m pip install dist/quadterm_herdr-0.1.0-py3-none-any.whl
 
 ### Windows x86-64 wheel with Herdr bundled
 
-If your machine cannot reach GitHub Releases, use the `py3-none-win_amd64` wheel from a successful `windows-wheel` [GitHub Actions run](https://github.com/sumoward/quadterm-herdr/actions/workflows/ci.yml), or build it below. Copy the wheel to the Windows machine and install it from PowerShell:
+If your machine cannot reach GitHub Releases, get the `py3-none-win_amd64` wheel from a successful `main` branch [`windows-wheel` run](https://github.com/sumoward/quadterm-herdr/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess), or build it below. Copy the wheel to the Windows machine and install it from PowerShell:
 
 ```powershell
 python -m pip install .\quadterm_herdr-0.1.0-py3-none-win_amd64.whl
