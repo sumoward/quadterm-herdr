@@ -125,3 +125,31 @@ def test_is_session_running_parses_status_line(monkeypatch: pytest.MonkeyPatch):
         ),
     )
     assert launcher.is_session_running(Path("/fake/herdr"), "quadterm", env={})
+
+
+def test_setup_four_panes_reuses_restored_four_pane_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cfg = config.load_config(cwd=tmp_path, copilot_available=True)
+    calls: list[list[str]] = []
+
+    def fake_run(herdr_bin: Path, args: list[str], *, env, check=True, timeout=30.0):
+        calls.append(args)
+        out = json.dumps(
+            {
+                "result": {
+                    "panes": [
+                        {"pane_id": "w1:p1"},
+                        {"pane_id": "w1:p2"},
+                        {"pane_id": "w1:p3"},
+                        {"pane_id": "w1:p4"},
+                    ]
+                }
+            }
+        )
+        return subprocess.CompletedProcess([str(herdr_bin), *args], 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+    pane_ids = launcher._setup_four_panes(Path("/fake/herdr"), "quadterm", cfg, env={})
+    assert pane_ids == ("w1:p1", "w1:p2", "w1:p3", "w1:p4")
+    assert not any("split" in c for c in calls)

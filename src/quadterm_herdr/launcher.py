@@ -165,6 +165,11 @@ def stop_session(herdr_bin: Path, session: str, *, env: dict[str, str]) -> bool:
     return True
 
 
+def delete_session(herdr_bin: Path, session: str, *, env: dict[str, str]) -> None:
+    """Delete persisted state for a stopped Herdr session if present."""
+    _run_herdr(herdr_bin, ["session", "delete", session], env=env, check=False, timeout=15.0)
+
+
 def _start_headless_server(herdr_bin: Path, session: str, *, env: dict[str, str]) -> None:
     kwargs: dict[str, Any] = {
         "env": env,
@@ -226,6 +231,14 @@ def _setup_four_panes(
     p0_spec, p1_spec, p2_spec, p3_spec = config.panes
 
     existing = _list_panes(herdr_bin, session, env=env)
+    if len(existing) >= 4:
+        return (
+            str(existing[0]["pane_id"]),
+            str(existing[1]["pane_id"]),
+            str(existing[2]["pane_id"]),
+            str(existing[3]["pane_id"]),
+        )
+
     if existing and existing[0].get("pane_id"):
         p0_id = str(existing[0]["pane_id"])
     else:
@@ -356,9 +369,11 @@ def launch_quadterm(
             print(f"Note: {hook_result.message}", file=stream)
 
     running = is_session_running(herdr_bin, session, env=env)
-    if running and fresh:
-        stop_session(herdr_bin, session, env=env)
-        running = False
+    if fresh:
+        if running:
+            stop_session(herdr_bin, session, env=env)
+            running = False
+        delete_session(herdr_bin, session, env=env)
 
     if not running:
         _start_headless_server(herdr_bin, session, env=env)
