@@ -70,6 +70,8 @@ def _run_herdr(
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
     )
     if check and proc.returncode != 0:

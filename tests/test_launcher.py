@@ -153,3 +153,16 @@ def test_setup_four_panes_reuses_restored_four_pane_layout(
     pane_ids = launcher._setup_four_panes(Path("/fake/herdr"), "quadterm", cfg, env={})
     assert pane_ids == ("w1:p1", "w1:p2", "w1:p3", "w1:p4")
     assert not any("split" in c for c in calls)
+
+
+def test_run_herdr_forces_utf8_decoding(monkeypatch: pytest.MonkeyPatch):
+    captured: dict[str, object] = {}
+
+    def fake_subprocess_run(cmd, **kwargs):
+        captured.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}', stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_subprocess_run)
+    launcher._run_herdr(Path("/fake/herdr"), ["pane", "list"], env={})
+    assert captured["encoding"] == "utf-8"
+    assert captured["errors"] == "replace"
