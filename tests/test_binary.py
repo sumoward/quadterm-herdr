@@ -92,6 +92,18 @@ def test_explicit_and_system_herdr_precede_bundle(tmp_path, bundled_exe, monkeyp
     assert binary.ensure_herdr_binary(**kwargs) == system
 
 
+@pytest.mark.parametrize("bundle_present", [True, False])
+def test_windows_arm64_can_use_bundled_x64_herdr(bundled_exe, monkeypatch, bundle_present):
+    monkeypatch.setattr(binary.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(binary.platform, "machine", lambda: "ARM64")
+    if bundle_present:
+        assert binary.ensure_herdr_binary(download=False) == bundled_exe
+    else:
+        bundled_exe.unlink()
+        with pytest.raises(binary.UnsupportedPlatformError, match="windows-aarch64"):
+            binary.ensure_herdr_binary()
+
+
 def test_ensure_herdr_binary_downloads_and_caches_unix(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

@@ -238,18 +238,27 @@ def ensure_herdr_binary(
         source = explicit or "PATH"
         raise BinaryError(f"Could not locate Herdr binary from {source}: {exc}") from exc
 
-    key = platform_key or detect_platform_key()
-    if key not in HERDR_ASSETS:
-        raise UnsupportedPlatformError(f"Unknown Herdr platform key: {key}")
-    asset = HERDR_ASSETS[key]
-
     try:
-        bundled = find_bundled_herdr_binary(asset.platform_key)
+        if platform_key is None:
+            try:
+                key = detect_platform_key()
+            except UnsupportedPlatformError:
+                if os.name == "nt" or platform.system().strip().lower().startswith("win"):
+                    bundled = find_bundled_herdr_binary("windows-x86_64")
+                    if bundled is not None:
+                        return bundled
+                raise
+        else:
+            key = platform_key
+        if key not in HERDR_ASSETS:
+            raise UnsupportedPlatformError(f"Unknown Herdr platform key: {key}")
+        bundled = find_bundled_herdr_binary(key)
         if bundled is not None:
             return bundled
     except OSError as exc:
         raise BinaryError(f"Could not inspect the bundled Herdr binary: {exc}") from exc
 
+    asset = HERDR_ASSETS[key]
     try:
         root = cache_dir if cache_dir is not None else default_cache_dir()
         install_dir = root / "herdr" / HERDR_VERSION / asset.platform_key
