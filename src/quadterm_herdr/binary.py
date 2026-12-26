@@ -209,29 +209,35 @@ def ensure_herdr_binary(
 ) -> Path:
     """Locate or download and verify the Herdr binary, returning its executable path."""
     explicit = herdr_bin or os.environ.get("QUADTERM_HERDR_BIN")
-    if explicit:
-        explicit_path = Path(explicit).expanduser().resolve()
-        if not explicit_path.is_file():
-            raise BinaryError(f"Configured Herdr binary does not exist: {explicit_path}")
-        return explicit_path
+    try:
+        if explicit:
+            explicit_path = Path(explicit).expanduser().resolve()
+            if not explicit_path.is_file():
+                raise BinaryError(f"Configured Herdr binary does not exist: {explicit_path}")
+            return explicit_path
 
-    if use_system:
-        found = shutil.which("herdr")
-        if found:
-            return Path(found)
+        if use_system:
+            found = shutil.which("herdr")
+            if found:
+                return Path(found)
+    except OSError as exc:
+        source = explicit or "PATH"
+        raise BinaryError(f"Could not locate Herdr binary from {source}: {exc}") from exc
 
     key = platform_key or detect_platform_key()
     if key not in HERDR_ASSETS:
         raise UnsupportedPlatformError(f"Unknown Herdr platform key: {key}")
     asset = HERDR_ASSETS[key]
 
-    root = cache_dir if cache_dir is not None else default_cache_dir()
-    install_dir = root / "herdr" / HERDR_VERSION / asset.platform_key
-
-    if install_dir.is_dir():
-        existing = _find_executable_in_dir(install_dir, asset.exe_name)
-        if existing is not None:
-            return existing
+    try:
+        root = cache_dir if cache_dir is not None else default_cache_dir()
+        install_dir = root / "herdr" / HERDR_VERSION / asset.platform_key
+        if install_dir.is_dir():
+            existing = _find_executable_in_dir(install_dir, asset.exe_name)
+            if existing is not None:
+                return existing
+    except OSError as exc:
+        raise BinaryError(f"Could not inspect the Herdr cache: {exc}") from exc
 
     if not download:
         raise BinaryNotCachedError(

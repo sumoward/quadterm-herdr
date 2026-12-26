@@ -49,6 +49,41 @@ def test_doctor_does_not_download_or_suggest_fallback_for_empty_cache(monkeypatc
     assert captured.err == ""
 
 
+@pytest.mark.parametrize("doctor", [False, True])
+@pytest.mark.parametrize("location", ["explicit", "cache directory", "cached executable"])
+def test_inaccessible_herdr_path_suggests_fallback(
+    tmp_path, monkeypatch, capsys, doctor, location
+):
+    args = ["--doctor"] if doctor else ["--no-attach"]
+    install_dir = tmp_path / "cache" / "herdr" / binary.HERDR_VERSION / "windows-x86_64"
+    if location == "explicit":
+        path = tmp_path / "herdr.exe"
+        args.extend(["--herdr-bin", str(path)])
+        method = "resolve"
+    elif location == "cache directory":
+        path = install_dir
+        method = "is_dir"
+    else:
+        install_dir.mkdir(parents=True)
+        path = install_dir / "herdr.exe"
+        method = "is_file"
+
+    original = getattr(Path, method)
+
+    def deny_access(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError(f"Access denied: {path}")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, deny_access)
+    monkeypatch.setattr(binary, "_download_url", lambda *_: pytest.fail("unexpected download"))
+    assert cli.main(args) == (0 if doctor else 1)
+    captured = capsys.readouterr()
+    assert f"Access denied: {path}" in captured.out + captured.err
+    assert "not yet cached" not in captured.out
+    assert_fallback(captured.err)
+
+
 @pytest.mark.parametrize("error", [URLError("network unavailable"), PermissionError("denied")])
 def test_download_failure_suggests_fallback(monkeypatch, capsys, error):
     def fail_download(*args):
