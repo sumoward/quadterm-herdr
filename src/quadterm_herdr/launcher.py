@@ -265,12 +265,33 @@ def _setup_four_panes(
     env: dict[str, str],
 ) -> tuple[str, ...]:
     """Keep a restored layout or create and configure a new 2x2 grid."""
-    p0_spec, p1_spec, p2_spec, p3_spec = config.panes
-
     existing = _list_panes(herdr_bin, session, env=env)
     if existing:
         return tuple(_extract_pane_id(pane, keys=("pane_id",)) for pane in existing[:4])
 
+    try:
+        return _create_four_panes(herdr_bin, session, config, env=env)
+    except (LaunchError, KeyboardInterrupt):
+        try:
+            for pane in reversed(_list_panes(herdr_bin, session, env=env)):
+                pane_id = pane.get("pane_id")
+                if isinstance(pane_id, str):
+                    _run_herdr(
+                        herdr_bin, ["--session", session, "pane", "close", pane_id], env=env
+                    )
+        except LaunchError as error:
+            print(f"Warning: could not roll back pane setup: {error}", file=sys.stderr)
+        raise
+
+
+def _create_four_panes(
+    herdr_bin: Path,
+    session: str,
+    config: QuadtermConfig,
+    *,
+    env: dict[str, str],
+) -> tuple[str, str, str, str]:
+    p0_spec, p1_spec, p2_spec, p3_spec = config.panes
     ws_resp = _run_herdr_json(
         herdr_bin,
         [
