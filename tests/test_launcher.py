@@ -168,3 +168,16 @@ def test_run_herdr_forces_utf8_decoding(monkeypatch: pytest.MonkeyPatch):
     launcher._run_herdr(Path("/fake/herdr"), ["pane", "list"], env={})
     assert captured["encoding"] == "utf-8"
     assert captured["errors"] == "replace"
+
+
+def test_cli_stop_works_even_with_invalid_quadterm_toml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from quadterm_herdr import cli
+
+    (tmp_path / "quadterm.toml").write_text("not = [valid toml", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "ensure_herdr_config", lambda: tmp_path / "herdr-config.toml")
+    monkeypatch.setattr(cli, "ensure_herdr_binary", lambda **kw: Path("/fake/herdr"))
+    monkeypatch.setattr(cli, "stop_session", lambda *a, **kw: True)
+    assert cli.main(["--stop"]) == 0

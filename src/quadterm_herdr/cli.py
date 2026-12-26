@@ -148,8 +148,24 @@ def main(argv: list[str] | None = None) -> int:
         if args.doctor:
             return _run_doctor(args)
 
-        config = load_config(explicit=args.config, shell_only=args.shell_only)
         herdr_cfg = ensure_herdr_config()
+
+        if args.stop:
+            herdr_bin = ensure_herdr_binary(
+                herdr_bin=args.herdr_bin,
+                use_system=args.use_system_herdr,
+                status_stream=sys.stderr,
+            )
+            env = build_herdr_env(herdr_cfg)
+            stopped = stop_session(herdr_bin, args.session, env=env)
+            print(
+                f"Stopped session '{args.session}'."
+                if stopped
+                else f"Session '{args.session}' is not running."
+            )
+            return 0
+
+        config = load_config(explicit=args.config, shell_only=args.shell_only)
 
         if args.print_config:
             print(f"quadterm.toml: {config.config_path or '<defaults>'}")
@@ -164,16 +180,6 @@ def main(argv: list[str] | None = None) -> int:
             use_system=args.use_system_herdr,
             status_stream=sys.stderr,
         )
-
-        if args.stop:
-            env = build_herdr_env(herdr_cfg)
-            stopped = stop_session(herdr_bin, args.session, env=env)
-            print(
-                f"Stopped session '{args.session}'."
-                if stopped
-                else f"Session '{args.session}' is not running."
-            )
-            return 0
 
         if args.setup_copilot:
             env = build_herdr_env(herdr_cfg)
