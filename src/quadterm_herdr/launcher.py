@@ -269,16 +269,13 @@ def _setup_four_panes(
     if existing:
         return tuple(_extract_pane_id(pane, keys=("pane_id",)) for pane in existing[:4])
 
+    created_panes: list[str] = []
     try:
-        return _create_four_panes(herdr_bin, session, config, env=env)
+        return _create_four_panes(herdr_bin, session, config, created_panes, env=env)
     except (LaunchError, KeyboardInterrupt):
         try:
-            for pane in reversed(_list_panes(herdr_bin, session, env=env)):
-                pane_id = pane.get("pane_id")
-                if isinstance(pane_id, str):
-                    _run_herdr(
-                        herdr_bin, ["--session", session, "pane", "close", pane_id], env=env
-                    )
+            for pane_id in reversed(created_panes):
+                _run_herdr(herdr_bin, ["--session", session, "pane", "close", pane_id], env=env)
         except LaunchError as error:
             print(f"Warning: could not roll back pane setup: {error}", file=sys.stderr)
         raise
@@ -288,6 +285,7 @@ def _create_four_panes(
     herdr_bin: Path,
     session: str,
     config: QuadtermConfig,
+    created_panes: list[str],
     *,
     env: dict[str, str],
 ) -> tuple[str, str, str, str]:
@@ -308,6 +306,7 @@ def _create_four_panes(
         env=env,
     )
     p0_id = _extract_pane_id(ws_resp, keys=("root_pane", "pane_id"))
+    created_panes.append(p0_id)
 
     # Top-right: split top-left right
     p1_resp = _run_herdr_json(
@@ -329,6 +328,7 @@ def _create_four_panes(
         env=env,
     )
     p1_id = _extract_pane_id(p1_resp, keys=("pane", "pane_id"))
+    created_panes.append(p1_id)
 
     # Bottom-left: split top-left down
     p2_resp = _run_herdr_json(
@@ -350,6 +350,7 @@ def _create_four_panes(
         env=env,
     )
     p2_id = _extract_pane_id(p2_resp, keys=("pane", "pane_id"))
+    created_panes.append(p2_id)
 
     # Bottom-right: split top-right down
     p3_resp = _run_herdr_json(
@@ -371,6 +372,7 @@ def _create_four_panes(
         env=env,
     )
     p3_id = _extract_pane_id(p3_resp, keys=("pane", "pane_id"))
+    created_panes.append(p3_id)
 
     pane_ids = (p0_id, p1_id, p2_id, p3_id)
     for pane_id, spec in zip(pane_ids, config.panes, strict=True):

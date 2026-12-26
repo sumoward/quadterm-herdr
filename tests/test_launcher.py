@@ -153,9 +153,9 @@ def test_cancelled_setup_rolls_back_new_panes_before_stop(tmp_path, monkeypatch,
             panes.append("w1:p1")
             result = {"root_pane": {"pane_id": panes[-1]}}
         elif (group, action) == ("pane", "split"):
-            panes.append(f"w1:p{len(panes) + 1}")
-            if fail_split and len(panes) == 3:
+            if fail_split and len(panes) == 2:
                 raise failure("interrupted split")
+            panes.append(f"w1:p{len(panes) + 1}")
             result = {"pane": {"pane_id": panes[-1]}}
         elif (group, action) == ("pane", "close"):
             panes.remove(rest[0])
@@ -181,6 +181,42 @@ def test_cancelled_setup_rolls_back_new_panes_before_stop(tmp_path, monkeypatch,
     fail_split = False
     assert launcher.launch_quadterm(**options) == 0
     assert panes == ["w1:p1", "w1:p2", "w1:p3", "w1:p4"]
+
+
+@pytest.mark.parametrize("created_count", [0, 2, 4])
+def test_cancelled_setup_only_closes_its_own_panes(tmp_path, monkeypatch, created_count):
+    cfg = config.load_config(cwd=tmp_path, copilot_available=False)
+    own_panes = [f"w1:p{i}" for i in range(1, created_count + 1)]
+    other_panes = [f"w2:p{i}" for i in range(1, 5)]
+    panes = []
+    closed = []
+    created = iter(own_panes)
+
+    def fake_run(_binary, args, **kwargs):
+        _, _, group, action, *rest = args
+        if (group, action) == ("pane", "list"):
+            result = {"panes": [{"pane_id": pane_id} for pane_id in panes]}
+        elif (group, action) == ("pane", "close"):
+            closed.append(rest[0])
+            panes.remove(rest[0])
+            result = {}
+        else:
+            pane_id = next(created, None)
+            if pane_id is None:
+                panes.extend(other_panes)
+                raise KeyboardInterrupt
+            panes.append(pane_id)
+            key = "root_pane" if group == "workspace" else "pane"
+            result = {key: {"pane_id": pane_id}}
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"result": result}))
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    with pytest.raises(KeyboardInterrupt):
+        launcher._setup_four_panes(Path("/fake/herdr"), "quadterm", cfg, env={})
+
+    assert closed == own_panes[::-1]
+    assert panes == other_panes
 
 
 def test_setup_four_panes_builds_2x2_grid_and_runs_commands(
