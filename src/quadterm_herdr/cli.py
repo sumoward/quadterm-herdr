@@ -37,7 +37,7 @@ HERDR_FALLBACK_HINT = (
     "If you cannot download or run the Herdr executable, try the pure-Python "
     "sumoward/quadterm (https://github.com/sumoward/quadterm).\n"
     "Install: pip install git+https://github.com/sumoward/quadterm.git\n"
-    "Run `quadterm` with the same command shape and quadterm.toml."
+    "Run `quadterm` with the same quadterm.toml; check `quadterm --help` for its options."
 )
 
 
@@ -132,6 +132,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _prepare_herdr_config() -> Path:
+    try:
+        return ensure_herdr_config()
+    except OSError as exc:
+        raise ConfigError(f"Could not write generated Herdr config: {exc}") from exc
+
+
 def _run_doctor(args: argparse.Namespace) -> int:
     print(f"quadterm-herdr: {__version__} (pinned Herdr v{HERDR_VERSION})")
     try:
@@ -160,7 +167,7 @@ def _run_doctor(args: argparse.Namespace) -> int:
     cdir = copilot_config_dir()
     print(f"copilot dir:    {cdir} ({'present' if cdir.is_dir() else 'missing'})")
 
-    herdr_cfg = ensure_herdr_config()
+    herdr_cfg = _prepare_herdr_config()
     print(f"herdr config:   {herdr_cfg}")
 
     cfg = load_config(
@@ -205,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.doctor:
             return _run_doctor(args)
 
-        herdr_cfg = ensure_herdr_config()
+        herdr_cfg = _prepare_herdr_config()
 
         if args.stop:
             herdr_bin = ensure_herdr_binary(

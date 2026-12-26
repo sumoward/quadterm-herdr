@@ -18,6 +18,7 @@ from pathlib import Path
 from quadterm_herdr import HERDR_VERSION
 
 _RELEASE_BASE = f"https://github.com/herdrdev/herdr/releases/download/v{HERDR_VERSION}"
+MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -166,9 +167,13 @@ def sha256_file(path: Path) -> str:
 
 def _find_executable_in_dir(target_dir: Path, exe_name: str) -> Path | None:
     direct = target_dir / exe_name
+    if direct.is_symlink():
+        raise BinaryError(f"Refusing to use a symlink as the Herdr executable: {direct}")
     if direct.is_file():
         return direct
     for candidate in sorted(target_dir.rglob(exe_name)):
+        if candidate.is_symlink():
+            raise BinaryError(f"Refusing to use a symlink as the Herdr executable: {candidate}")
         if candidate.is_file():
             return candidate
     return None
@@ -209,7 +214,12 @@ def _download_url(url: str, dest: Path) -> None:
         headers={"User-Agent": f"quadterm-herdr/{HERDR_VERSION}"},
     )
     with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
-        shutil.copyfileobj(resp, out)
+        total = 0
+        while chunk := resp.read(1024 * 1024):
+            total += len(chunk)
+            if total > MAX_DOWNLOAD_BYTES:
+                raise BinaryError(f"Herdr download exceeds the {MAX_DOWNLOAD_BYTES}-byte limit.")
+            out.write(chunk)
 
 
 def ensure_herdr_binary(
@@ -262,6 +272,9 @@ def ensure_herdr_binary(
     try:
         root = cache_dir if cache_dir is not None else default_cache_dir()
         install_dir = root / "herdr" / HERDR_VERSION / asset.platform_key
+        for directory in (root / "herdr", install_dir.parent, install_dir):
+            if directory.is_symlink():
+                raise BinaryError(f"Refusing to use a symlink in the Herdr cache: {directory}")
         if install_dir.is_dir():
             existing = _find_executable_in_dir(install_dir, asset.exe_name)
             if existing is not None:
