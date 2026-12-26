@@ -14,7 +14,13 @@ from quadterm_herdr.binary import (
     detect_platform_key,
     ensure_herdr_binary,
 )
-from quadterm_herdr.config import DEFAULT_COMMAND, ConfigError, load_config
+from quadterm_herdr.config import (
+    CONFIG_NAME,
+    DEFAULT_COMMAND,
+    ConfigError,
+    init_config,
+    load_config,
+)
 from quadterm_herdr.herdr_config import ensure_herdr_config
 from quadterm_herdr.launcher import (
     DEFAULT_SESSION,
@@ -46,6 +52,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--config",
         metavar="PATH",
         help="Path to quadterm.toml (default: ./quadterm.toml, then user config dir).",
+    )
+    parser.add_argument(
+        "--cwd",
+        metavar="DIR",
+        help=(
+            "Open all 4 panes in DIR (overrides quadterm.toml; use with --fresh for a running "
+            "session)."
+        ),
+    )
+    parser.add_argument(
+        "--init-config",
+        action="store_true",
+        help=(
+            "Create a starter quadterm.toml in your user config folder, print its path, and exit."
+        ),
     )
     parser.add_argument(
         "--session",
@@ -142,7 +163,11 @@ def _run_doctor(args: argparse.Namespace) -> int:
     herdr_cfg = ensure_herdr_config()
     print(f"herdr config:   {herdr_cfg}")
 
-    cfg = load_config(explicit=args.config, shell_only=args.shell_only)
+    cfg = load_config(
+        explicit=args.config,
+        cwd_override=args.cwd,
+        shell_only=args.shell_only,
+    )
     print(f"quadterm.toml:  {cfg.config_path or 'none (using built-in 4-pane defaults)'}")
     for idx, pane in enumerate(cfg.panes, start=1):
         cmd_desc = pane.command if pane.command else "<default shell>"
@@ -155,9 +180,26 @@ def _run_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_init_config() -> int:
+    try:
+        path, created = init_config()
+    except OSError as exc:
+        print(f"Error: could not write starter config: {exc}", file=sys.stderr)
+        return 1
+    action = "Created" if created else "Already there, left unchanged"
+    print(f"{action}: {path}")
+    local = Path.cwd() / CONFIG_NAME
+    if local.is_file() and local.resolve() != path:
+        print(f"Note: started from this folder, quadterm-herdr reads {local} instead.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.init_config:
+        return _run_init_config()
 
     try:
         if args.doctor:
@@ -180,7 +222,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        config = load_config(explicit=args.config, shell_only=args.shell_only)
+        config = load_config(
+            explicit=args.config,
+            cwd_override=args.cwd,
+            shell_only=args.shell_only,
+        )
 
         if args.print_config:
             print(f"quadterm.toml: {config.config_path or '<defaults>'}")

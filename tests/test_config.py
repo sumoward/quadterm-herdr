@@ -21,7 +21,7 @@ def test_default_config_when_no_file_copilot_available(
     assert [p.name for p in cfg.panes] == ["pane-1", "pane-2", "pane-3", "pane-4"]
     assert all(p.command == "copilot" for p in cfg.panes)
     assert all(not p.uses_shell_fallback for p in cfg.panes)
-    assert all(p.cwd == tmp_path.resolve() for p in cfg.panes)
+    assert all(p.cwd == Path.home().resolve() for p in cfg.panes)
 
 
 def test_default_config_falls_back_to_shell_when_copilot_missing(
@@ -127,3 +127,121 @@ def test_explicit_copilot_path_preserved_when_not_on_path(tmp_path: Path):
     cfg = config.load_config(explicit=cfg_file, copilot_available=False)
     assert cfg.panes[0].command == "/opt/copilot/bin/copilot --model gpt-5"
     assert not cfg.panes[0].uses_shell_fallback
+
+
+def test_config_without_cwd_defaults_to_home_dir(tmp_path: Path):
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_text('[[pane]]\nname = "p1"\n', encoding="utf-8")
+    cfg = config.load_config(explicit=cfg_file, copilot_available=True)
+    assert all(p.cwd == Path.home().resolve() for p in cfg.panes)
+
+
+def test_top_level_cwd_sets_all_panes_and_per_pane_cwd_overrides(tmp_path: Path):
+    shared_dir = tmp_path / "shared"
+    pane_dir = tmp_path / "custom"
+    shared_dir.mkdir()
+    pane_dir.mkdir()
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_text(
+        """\
+cwd = "shared"
+
+[[pane]]
+name = "one"
+
+[[pane]]
+name = "two"
+cwd = "custom"
+""",
+        encoding="utf-8",
+    )
+    cfg = config.load_config(explicit=cfg_file, copilot_available=True)
+    assert cfg.panes[0].cwd == shared_dir.resolve()
+    assert cfg.panes[1].cwd == pane_dir.resolve()
+    assert cfg.panes[2].cwd == shared_dir.resolve()
+    assert cfg.panes[3].cwd == shared_dir.resolve()
+
+
+def test_cwd_expands_tilde_and_env_vars(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("QT_TEST_ROOT", str(tmp_path))
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_text(
+        """\
+cwd = "$QT_TEST_ROOT/projects"
+
+[[pane]]
+name = "one"
+
+[[pane]]
+name = "two"
+cwd = "~/notes"
+""",
+        encoding="utf-8",
+    )
+    cfg = config.load_config(explicit=cfg_file, copilot_available=True)
+    assert cfg.panes[0].cwd == (tmp_path / "projects").resolve()
+    assert cfg.panes[1].cwd == (Path.home() / "notes").resolve()
+    assert cfg.panes[2].cwd == (tmp_path / "projects").resolve()
+
+
+def test_cwd_override_beats_top_level_and_per_pane_cwd(tmp_path: Path):
+    work_dir = tmp_path / "work"
+    target_dir = work_dir / "target"
+    target_dir.mkdir(parents=True)
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_text(
+        'cwd = "other"\n[[pane]]\nname = "one"\ncwd = "pane-dir"\n',
+        encoding="utf-8",
+    )
+    cfg = config.load_config(
+        explicit=cfg_file,
+        cwd=work_dir,
+        cwd_override="target",
+        copilot_available=True,
+    )
+    assert all(p.cwd == target_dir.resolve() for p in cfg.panes)
+
+
+def test_invalid_top_level_cwd_and_empty_override_raise_config_error(tmp_path: Path):
+    cfg_file = tmp_path / "quadterm.toml"
+    cfg_file.write_text("cwd = 123\n", encoding="utf-8")
+    with pytest.raises(config.ConfigError, match="cwd must be a string"):
+        config.load_config(explicit=cfg_file, copilot_available=True)
+
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    with pytest.raises(config.ConfigError, match="--cwd must not be empty"):
+        config.load_config(cwd=empty_dir, cwd_override="   ", copilot_available=True)
+
+
+def test_init_config_creates_valid_starter_and_is_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    user_dir = tmp_path / "user-cfg"
+    monkeypatch.setattr(config, "user_config_dir", lambda: user_dir)
+
+    path, created = config.init_config()
+    assert created is True
+    assert path == (user_dir / "quadterm.toml").resolve()
+    assert path.is_file()
+
+    # Starter config loads cleanly with default home folder.
+    cfg = config.load_config(explicit=path, copilot_available=True)
+    assert all(p.cwd == Path.home().resolve() for p in cfg.panes)
+
+    # Uncommenting the example setting lines also parses cleanly.
+    uncommented = "\n".join(
+        line[2:] if line.startswith(("# cwd = ", "# command = ")) else line
+        for line in path.read_text(encoding="utf-8").splitlines()
+    )
+    uncommented_path = tmp_path / "uncommented.toml"
+    uncommented_path.write_text(uncommented, encoding="utf-8")
+    cfg_uncommented = config.load_config(explicit=uncommented_path, copilot_available=True)
+    assert all(p.cwd == (Path.home() / "projects").resolve() for p in cfg_uncommented.panes)
+
+    # Second call leaves existing file untouched.
+    path.write_text('cwd = "/custom"\n', encoding="utf-8")
+    path2, created2 = config.init_config()
+    assert created2 is False
+    assert path2 == path
+    assert path.read_text(encoding="utf-8") == 'cwd = "/custom"\n'

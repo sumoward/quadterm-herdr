@@ -167,3 +167,26 @@ def test_toml_error_does_not_suggest_herdr_fallback(tmp_path, capsys):
     stderr = capsys.readouterr().err
     assert "Failed to parse" in stderr
     assert "sumoward/quadterm" not in stderr
+
+
+def test_init_config_cli_creates_and_warns_about_local_file(tmp_path, capsys):
+    assert cli.main(["--init-config"]) == 0
+    out1 = capsys.readouterr().out
+    expected = (tmp_path / "config" / "quadterm" / "quadterm.toml").resolve()
+    assert f"Created: {expected}" in out1
+    assert expected.is_file()
+
+    (tmp_path / "quadterm.toml").write_text('cwd = "."\n', encoding="utf-8")
+    assert cli.main(["--init-config"]) == 0
+    out2 = capsys.readouterr().out
+    assert f"Already there, left unchanged: {expected}" in out2
+    assert "quadterm.toml" in out2
+    assert "Note: started from this folder" in out2
+
+
+def test_print_config_respects_cwd_flag(tmp_path, capsys):
+    target = tmp_path / "my-folder"
+    target.mkdir()
+    assert cli.main(["--print-config", "--cwd", str(target)]) == 0
+    out = capsys.readouterr().out
+    assert out.count(str(target.resolve())) == 4

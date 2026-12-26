@@ -6,7 +6,7 @@ import os
 import shlex
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,39 @@ else:
 
 PANE_COUNT = 4
 DEFAULT_COMMAND = "copilot"
+CONFIG_NAME = "quadterm.toml"
+
+STARTER_CONFIG = """\
+# quadterm settings. Remove the "#" at the start of a line to use it.
+# In folders, ~ means your home folder. On Windows, put paths in 'single quotes'.
+
+# Folder the panes open in (default: your home folder). Keep this above the first [[pane]].
+# cwd = "~/projects"
+
+# Panes fill the grid: top left, top right, bottom left, bottom right.
+# Without a command a pane runs copilot, or your shell if copilot is not installed.
+# A pane's own cwd wins over the one above.
+
+[[pane]]
+name = "pane-1"
+# command = "copilot"
+# cwd = "~/projects"
+
+[[pane]]
+name = "pane-2"
+# command = "copilot"
+# cwd = "~/projects"
+
+[[pane]]
+name = "pane-3"
+# command = "copilot"
+# cwd = "~/projects"
+
+[[pane]]
+name = "pane-4"
+# command = "copilot"
+# cwd = "~/projects"
+"""
 
 
 class ConfigError(RuntimeError):
@@ -53,6 +86,31 @@ def user_config_dir() -> Path:
     return Path.home() / ".config" / "quadterm"
 
 
+def user_config_path() -> Path:
+    """Return the shared user quadterm.toml path."""
+    return user_config_dir() / CONFIG_NAME
+
+
+def default_opening_dir() -> Path:
+    """Return the default opening folder for panes (the user's home folder)."""
+    return Path.home().resolve()
+
+
+def init_config() -> tuple[Path, bool]:
+    """Write the starter quadterm.toml to the user config folder unless one already exists."""
+    path = user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("x", encoding="utf-8") as fh:
+            fh.write(STARTER_CONFIG)
+    except FileExistsError:
+        created = False
+    else:
+        created = True
+    # Microsoft Store Python redirects AppData; realpath gives the file an editor can open.
+    return Path(os.path.realpath(path)), created
+
+
 def find_config_path(
     explicit: str | Path | None = None,
     cwd: Path | None = None,
@@ -72,11 +130,11 @@ def find_config_path(
         return path.resolve()
 
     base_cwd = (cwd if cwd is not None else Path.cwd()).resolve()
-    local_candidate = base_cwd / "quadterm.toml"
+    local_candidate = base_cwd / CONFIG_NAME
     if local_candidate.is_file():
         return local_candidate
 
-    user_candidate = user_config_dir() / "quadterm.toml"
+    user_candidate = user_config_path()
     if user_candidate.is_file():
         return user_candidate
 
@@ -100,12 +158,20 @@ def _is_bare_copilot_command(command: str) -> bool:
     return first.lower() in {"copilot", "copilot.exe", "copilot.cmd"}
 
 
-def _resolve_cwd(raw_cwd: Any, base_dir: Path, pane_index: int) -> Path:
-    if raw_cwd is None or raw_cwd == "":
-        return base_dir
+def _resolve_cwd(
+    raw_cwd: Any,
+    base_dir: Path,
+    default_dir: Path,
+    field_label: str,
+) -> Path:
+    if raw_cwd is None:
+        return default_dir
     if not isinstance(raw_cwd, str):
-        raise ConfigError(f"pane[{pane_index}].cwd must be a string")
-    path = Path(raw_cwd).expanduser()
+        raise ConfigError(f"{field_label} must be a string")
+    stripped = raw_cwd.strip()
+    if not stripped:
+        return default_dir
+    path = Path(os.path.expandvars(stripped)).expanduser()
     if not path.is_absolute():
         path = base_dir / path
     return path.resolve()
@@ -115,6 +181,7 @@ def _parse_pane_table(
     raw: dict[str, Any],
     index: int,
     base_dir: Path,
+    default_dir: Path,
     *,
     copilot_available: bool,
     shell_only: bool,
@@ -130,7 +197,7 @@ def _parse_pane_table(
     else:
         raise ConfigError(f"pane[{index}].name must be a string")
 
-    cwd = _resolve_cwd(raw.get("cwd"), base_dir, index)
+    cwd = _resolve_cwd(raw.get("cwd"), base_dir, default_dir, f"pane[{index}].cwd")
 
     raw_cmd = raw.get("command")
     if raw_cmd is None:
@@ -153,6 +220,7 @@ def load_config(
     explicit: str | Path | None = None,
     *,
     cwd: Path | None = None,
+    cwd_override: str | Path | None = None,
     shell_only: bool = False,
     copilot_available: bool | None = None,
 ) -> QuadtermConfig:
@@ -168,15 +236,23 @@ def load_config(
 
     warnings: list[str] = []
     raw_panes: list[dict[str, Any]] = []
-    base_dir = base_cwd
+    relative_base = base_cwd
+    default_dir = default_opening_dir()
 
     if config_path is not None:
-        base_dir = config_path.parent
+        relative_base = config_path.parent
         try:
             with config_path.open("rb") as fh:
                 data = tomllib.load(fh)
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise ConfigError(f"Failed to parse {config_path}: {exc}") from exc
+
+        default_dir = _resolve_cwd(
+            data.get("cwd"),
+            relative_base,
+            default_dir,
+            f"{config_path}: cwd",
+        )
 
         panes_field = data.get("pane", [])
         if not isinstance(panes_field, list):
@@ -194,11 +270,19 @@ def load_config(
             _parse_pane_table(
                 entry,
                 idx,
-                base_dir,
+                relative_base,
+                default_dir,
                 copilot_available=has_copilot,
                 shell_only=shell_only,
             )
         )
+
+    if cwd_override is not None:
+        raw_override = str(cwd_override).strip()
+        if not raw_override:
+            raise ConfigError("--cwd must not be empty")
+        override_path = _resolve_cwd(raw_override, base_cwd, default_dir, "--cwd")
+        panes = [replace(pane, cwd=override_path) for pane in panes]
 
     return QuadtermConfig(
         panes=(panes[0], panes[1], panes[2], panes[3]),
