@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -36,6 +38,41 @@ def test_build_herdr_env_isolates_config_and_clears_inherited_vars(tmp_path: Pat
     assert "HERDR_SOCKET_PATH" not in env
     assert "HERDR_PANE_ID" not in env
     assert "HERDR_SESSION" not in env
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows named pipe paths")
+@pytest.mark.parametrize("use_short_path", [False, True], ids=["relative", "8.3"])
+def test_build_herdr_env_normalizes_windows_session_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_short_path: bool
+):
+    long_root = tmp_path.resolve()
+    if use_short_path:
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = ctypes.windll.kernel32.GetShortPathNameW(str(long_root), buffer, len(buffer))
+        if not 0 < length < len(buffer) or buffer.value == str(long_root):
+            pytest.skip("No 8.3 alias for the test directory")
+        alias = Path(buffer.value)
+    else:
+        monkeypatch.chdir(long_root.parent)
+        alias = Path(long_root.name)
+
+    key_paths = {
+        "APPDATA": "roaming",
+        "USERPROFILE": ".",
+        "XDG_CONFIG_HOME": "config",
+        "HOME": ".",
+    }
+    base = {key: str(alias / path) for key, path in key_paths.items()}
+    expected = {key: str(long_root / path) for key, path in key_paths.items()}
+    cfg_path = long_root / "herdr-config.toml"
+
+    alias_env = launcher.build_herdr_env(cfg_path, base)
+    assert alias_env == launcher.build_herdr_env(cfg_path, expected)
+    assert alias_env == {**expected, "HERDR_CONFIG_PATH": str(cfg_path)}
+    assert launcher.build_herdr_env(cfg_path, {"APPDATA": ""}) == {
+        "APPDATA": "",
+        "HERDR_CONFIG_PATH": str(cfg_path),
+    }
 
 
 def test_setup_four_panes_builds_2x2_grid_and_runs_commands(

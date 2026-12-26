@@ -45,6 +45,11 @@ def build_herdr_env(
 ) -> dict[str, str]:
     """Build subprocess env targeting our isolated Herdr config and clean socket state."""
     env = dict(base_env if base_env is not None else os.environ)
+    if os.name == "nt":
+        # Herdr uses the config directory's spelling in its named pipe names.
+        for key in ("XDG_CONFIG_HOME", "APPDATA", "USERPROFILE", "HOME"):
+            if env.get(key):
+                env[key] = os.path.realpath(env[key])
     env["HERDR_CONFIG_PATH"] = str(herdr_config_path)
     # Clear inherited Herdr socket/pane vars so nested invocations target our named session.
     for key in (
