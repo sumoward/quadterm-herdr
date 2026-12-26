@@ -183,6 +183,50 @@ def test_attach_preserves_nonzero_exit_code_without_assuming_a_block(tmp_path, m
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize("use_flag", [False, True], ids=["pane-cwd", "cwd-flag"])
+@pytest.mark.parametrize("mode", ["start", "fresh", "attach", "doctor"])
+def test_only_starting_a_layout_requires_existing_cwd(
+    tmp_path, monkeypatch, capsys, use_flag, mode
+):
+    exe = tmp_path / "herdr.exe"
+    exe.touch()
+    missing = tmp_path / "moved"
+    args = ["--herdr-bin", str(exe), "--no-copilot-hook"]
+    if use_flag:
+        args.extend(["--cwd", str(missing)])
+    else:
+        (tmp_path / "quadterm.toml").write_text('[[pane]]\ncwd = "moved"\n', encoding="utf-8")
+    if mode in ("fresh", "doctor"):
+        args.append(f"--{mode}")
+
+    running = mode != "start"
+    monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: running)
+    monkeypatch.setattr(cli, "is_session_running", lambda *a, **kw: running)
+
+    def unexpected_layout_change(*args, **kwargs):
+        pytest.fail("invalid startup directory must not change the session")
+
+    for name in ("_start_headless_server", "_setup_four_panes", "stop_session", "delete_session"):
+        monkeypatch.setattr(launcher, name, unexpected_layout_change)
+
+    def attach(cmd, **kwargs):
+        assert mode == "attach"
+        assert cmd == [str(exe.resolve()), "--session", "quadterm"]
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", attach)
+    if mode in ("start", "fresh"):
+        assert cli.main(args) == 1
+        label = "--cwd" if use_flag else "pane 1 cwd"
+        assert (
+            capsys.readouterr().err
+            == f"Error: {label}: not an existing directory: {missing.resolve()}\n"
+        )
+    else:
+        assert cli.main(args) == 0
+        assert not capsys.readouterr().err
+
+
 def test_status_timeout_suggests_fallback(tmp_path, monkeypatch, capsys):
     exe = tmp_path / "herdr.exe"
     exe.touch()

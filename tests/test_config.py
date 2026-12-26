@@ -161,7 +161,9 @@ def test_unresolvable_tilde_cwd_reports_config_error(
 
 @pytest.mark.parametrize("source", ["top-level", "pane", "flag"])
 @pytest.mark.parametrize("is_file", [False, True])
-def test_effective_cwd_must_be_an_existing_directory(tmp_path: Path, source: str, is_file: bool):
+def test_config_resolves_cwd_without_requiring_a_directory(
+    tmp_path: Path, source: str, is_file: bool
+):
     invalid = tmp_path / "not-a-directory"
     if is_file:
         invalid.touch()
@@ -171,8 +173,8 @@ def test_effective_cwd_must_be_an_existing_directory(tmp_path: Path, source: str
         "" if source == "flag" else f'{prefix}cwd = "{invalid.name}"\n', encoding="utf-8"
     )
     override = invalid.name if source == "flag" else None
-    with pytest.raises(config.ConfigError, match="not an existing directory"):
-        config.load_config(explicit=cfg_file, cwd=tmp_path, cwd_override=override)
+    cfg = config.load_config(explicit=cfg_file, cwd=tmp_path, cwd_override=override)
+    assert cfg.panes[0].cwd == invalid.resolve()
 
 
 def test_top_level_cwd_sets_all_panes_and_per_pane_cwd_overrides(tmp_path: Path):

@@ -272,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
             herdr_bin=herdr_bin,
             herdr_config_path=herdr_cfg,
             config=config,
+            cwd_overridden=args.cwd is not None,
             session=args.session,
             fresh=args.fresh,
             no_attach=args.no_attach,

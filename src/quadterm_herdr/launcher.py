@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from quadterm_herdr.config import QuadtermConfig
+from quadterm_herdr.config import ConfigError, QuadtermConfig
 
 DEFAULT_SESSION = "quadterm"
 SERVER_READY_TIMEOUT_SECS = 15.0
@@ -364,11 +364,23 @@ def _setup_four_panes(
     return pane_ids
 
 
+def _validate_startup_directories(config: QuadtermConfig, *, cwd_overridden: bool) -> None:
+    for idx, pane in enumerate(config.panes, start=1):
+        label = "--cwd" if cwd_overridden else f"pane {idx} cwd"
+        try:
+            is_directory = pane.cwd.is_dir()
+        except OSError as exc:
+            raise ConfigError(f"{label}: cannot check directory {pane.cwd}: {exc}") from exc
+        if not is_directory:
+            raise ConfigError(f"{label}: not an existing directory: {pane.cwd}")
+
+
 def launch_quadterm(
     *,
     herdr_bin: Path,
     herdr_config_path: Path,
     config: QuadtermConfig,
+    cwd_overridden: bool = False,
     session: str = DEFAULT_SESSION,
     fresh: bool = False,
     no_attach: bool = False,
@@ -382,6 +394,10 @@ def launch_quadterm(
     for warning in config.warnings:
         print(f"Warning: {warning}", file=stream)
 
+    running = is_session_running(herdr_bin, session, env=env)
+    if fresh or not running:
+        _validate_startup_directories(config, cwd_overridden=cwd_overridden)
+
     if install_copilot_hook and config.copilot_available:
         hook_result = ensure_copilot_integration(
             herdr_bin,
@@ -391,7 +407,6 @@ def launch_quadterm(
         if not hook_result.installed:
             print(f"Note: {hook_result.message}", file=stream)
 
-    running = is_session_running(herdr_bin, session, env=env)
     if fresh:
         if running:
             stop_session(herdr_bin, session, env=env)

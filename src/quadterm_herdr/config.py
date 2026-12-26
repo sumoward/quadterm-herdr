@@ -315,15 +315,6 @@ def load_config(
         override_path = _resolve_cwd(raw_override, base_cwd, default_dir, "--cwd")
         panes = [replace(pane, cwd=override_path) for pane in panes]
 
-    for idx, pane in enumerate(panes, start=1):
-        label = "--cwd" if cwd_override is not None else f"pane {idx} cwd"
-        try:
-            is_directory = pane.cwd.is_dir()
-        except OSError as exc:
-            raise ConfigError(f"{label}: cannot check directory {pane.cwd}: {exc}") from exc
-        if not is_directory:
-            raise ConfigError(f"{label}: not an existing directory: {pane.cwd}")
-
     return QuadtermConfig(
         panes=(panes[0], panes[1], panes[2], panes[3]),
         config_path=config_path,
