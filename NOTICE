@@ -1,0 +1,12 @@
+quadterm-herdr
+Copyright 2026 Brian Ward (sumoward)
+
+This project is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This package is a Python wrapper around Herdr (https://github.com/herdrdev/herdr),
+created by the Herdr authors and licensed under the Apache License, Version 2.0.
+When invoked, quadterm-herdr downloads and executes the unmodified upstream
+Herdr release binary (v0.9.5) from https://github.com/herdrdev/herdr/releases,
+verified by SHA-256 checksum.
+
+Herdr is not affiliated with or endorsed by quadterm-herdr.
