@@ -37,6 +37,7 @@ def build_herdr_env(
     env["HERDR_CONFIG_PATH"] = str(herdr_config_path)
     # Clear inherited Herdr socket/pane vars so nested invocations target our named session.
     for key in (
+        "HERDR_ENV",
         "HERDR_SOCKET_PATH",
         "HERDR_CLIENT_SOCKET_PATH",
         "HERDR_PANE_ID",

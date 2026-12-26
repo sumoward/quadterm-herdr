@@ -24,6 +24,7 @@ def test_ensure_herdr_config_writes_ft_theme(tmp_path: Path):
 def test_build_herdr_env_isolates_config_and_clears_inherited_vars(tmp_path: Path):
     base = {
         "PATH": "/usr/bin",
+        "HERDR_ENV": "1",
         "HERDR_SOCKET_PATH": "/tmp/old.sock",
         "HERDR_PANE_ID": "w1:p1",
         "HERDR_SESSION": "other",
@@ -31,6 +32,7 @@ def test_build_herdr_env_isolates_config_and_clears_inherited_vars(tmp_path: Pat
     cfg_path = tmp_path / "herdr-config.toml"
     env = launcher.build_herdr_env(cfg_path, base_env=base)
     assert env["HERDR_CONFIG_PATH"] == str(cfg_path)
+    assert "HERDR_ENV" not in env
     assert "HERDR_SOCKET_PATH" not in env
     assert "HERDR_PANE_ID" not in env
     assert "HERDR_SESSION" not in env
