@@ -491,3 +491,44 @@ def test_setup_four_panes_replaces_restored_panes_when_requested(
     assert closed == ["w0:p1", "w0:p2"]
     assert pane_ids == ("w1:p1", "w1:p2", "w1:p3", "w1:p4")
     assert created_cwds == [str(target.resolve())] * 4
+
+
+def test_close_existing_panes_retries_parent_after_linked_worktree_closes(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    panes = ["w_parent:p1", "w_child:p1"]
+    closed: list[str] = []
+
+    def fake_run(_binary, args, **kwargs):
+        pane_id = args[-1]
+        if pane_id == "w_parent:p1" and "w_child:p1" in panes:
+            raise launcher.LaunchError("confirmation required for worktree group")
+        panes.remove(pane_id)
+        closed.append(pane_id)
+        return subprocess.CompletedProcess(args, 0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    launcher._close_existing_panes(
+        Path("/fake/herdr"),
+        "default",
+        [{"pane_id": "w_parent:p1"}, {"pane_id": "w_child:p1"}],
+        env={},
+    )
+
+    assert closed == ["w_child:p1", "w_parent:p1"]
+
+
+def test_close_existing_panes_raises_when_no_progress(monkeypatch: pytest.MonkeyPatch):
+    def fake_run(_binary, args, **kwargs):
+        raise launcher.LaunchError("pane close refused")
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    with pytest.raises(launcher.LaunchError, match="pane close refused"):
+        launcher._close_existing_panes(
+            Path("/fake/herdr"),
+            "default",
+            [{"pane_id": "w0:p1"}],
+            env={},
+        )

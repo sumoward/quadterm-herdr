@@ -257,6 +257,29 @@ def _list_panes(herdr_bin: Path, session: str, *, env: dict[str, str]) -> list[d
     return [p for p in panes if isinstance(p, dict)]
 
 
+def _close_existing_panes(
+    herdr_bin: Path,
+    session: str,
+    existing: list[dict[str, Any]],
+    *,
+    env: dict[str, str],
+) -> None:
+    pending = [_extract_pane_id(pane, keys=("pane_id",)) for pane in existing]
+    while pending:
+        remaining: list[str] = []
+        last_error: LaunchError | None = None
+        for pane_id in pending:
+            try:
+                _run_herdr(herdr_bin, ["--session", session, "pane", "close", pane_id], env=env)
+            except LaunchError as exc:
+                remaining.append(pane_id)
+                last_error = exc
+        if len(remaining) == len(pending):
+            assert last_error is not None
+            raise last_error
+        pending = remaining
+
+
 def _setup_four_panes(
     herdr_bin: Path,
     session: str,
@@ -270,9 +293,7 @@ def _setup_four_panes(
     if existing:
         if not replace_existing:
             return tuple(_extract_pane_id(pane, keys=("pane_id",)) for pane in existing[:4])
-        for pane in existing:
-            pane_id = _extract_pane_id(pane, keys=("pane_id",))
-            _run_herdr(herdr_bin, ["--session", session, "pane", "close", pane_id], env=env)
+        _close_existing_panes(herdr_bin, session, existing, env=env)
 
     created_panes: list[str] = []
     try:
