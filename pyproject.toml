@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quadterm-herdr"
-version = "0.1.0"
+version = "0.1.1"
 description = "Pip-installable Python wrapper for Herdr: four-pane terminal workspace preconfigured for GitHub Copilot CLI"
 readme = "README.md"
 license = "Apache-2.0"
@@ -63,6 +63,7 @@ include = [
     "LICENSE",
     "NOTICE",
     "README.md",
+    "CHANGELOG.md",
     "hatch_build.py",
     "pyproject.toml",
     "quadterm.example.toml",

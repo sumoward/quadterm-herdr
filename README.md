@@ -39,7 +39,7 @@ Or from a local checkout or built wheel:
 
 ```bash
 python -m pip install .
-python -m pip install dist/quadterm_herdr-0.1.0-py3-none-any.whl
+python -m pip install dist/quadterm_herdr-0.1.1-py3-none-any.whl
 ```
 
 ### Windows x86-64 wheel with Herdr bundled
@@ -47,7 +47,7 @@ python -m pip install dist/quadterm_herdr-0.1.0-py3-none-any.whl
 If your machine cannot reach GitHub Releases, get the `py3-none-win_amd64` wheel from a successful `main` branch [`windows-wheel` run](https://github.com/sumoward/quadterm-herdr/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess), or build it below. Copy the wheel to the Windows machine and install it from PowerShell:
 
 ```powershell
-python -m pip install .\quadterm_herdr-0.1.0-py3-none-win_amd64.whl
+python -m pip install .\quadterm_herdr-0.1.1-py3-none-win_amd64.whl
 ```
 
 It includes the official Herdr v0.9.5 executable, its ConPTY runtime, and the corresponding license and notices. The wrapper prefers bundled Herdr over the cache and does not download it on first run. `--herdr-bin`, `QUADTERM_HERDR_BIN`, and a binary found with `--use-system-herdr` still take precedence. The regular wheel and source distribution continue to download Herdr when no other executable is available. Bundling does not bypass Windows policies that block execution of the upstream binary.
