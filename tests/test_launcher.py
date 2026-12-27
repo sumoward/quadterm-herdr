@@ -388,3 +388,147 @@ def test_start_headless_server_fails_fast_on_immediate_exit(monkeypatch: pytest.
     monkeypatch.setattr(launcher.time, "sleep", lambda *_: pytest.fail("waited after server exit"))
     with pytest.raises(launcher.LaunchError, match="exited immediately with code 2"):
         launcher._start_headless_server(Path("/fake/herdr"), "quadterm", env={})
+
+
+@pytest.mark.parametrize(
+    ("running", "cwd_overridden", "expect_delete"),
+    [
+        (False, True, True),
+        (False, False, False),
+        (True, True, False),
+    ],
+)
+def test_cwd_override_resets_only_stopped_session_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    running: bool,
+    cwd_overridden: bool,
+    expect_delete: bool,
+):
+    target = tmp_path / "target"
+    target.mkdir()
+    cfg = config.load_config(
+        cwd=tmp_path,
+        cwd_override=target if cwd_overridden else None,
+        copilot_available=False,
+    )
+    events: list[str] = []
+
+    monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: running)
+    monkeypatch.setattr(launcher, "delete_session", lambda *a, **kw: events.append("delete"))
+    monkeypatch.setattr(launcher, "_start_headless_server", lambda *a, **kw: events.append("start"))
+    replace_flags: list[bool] = []
+
+    def fake_setup(*a, **kw):
+        events.append("setup")
+        replace_flags.append(bool(kw.get("replace_existing")))
+
+    monkeypatch.setattr(launcher, "_setup_four_panes", fake_setup)
+
+    rc = launcher.launch_quadterm(
+        herdr_bin=tmp_path / "herdr",
+        herdr_config_path=tmp_path / "herdr.toml",
+        config=cfg,
+        cwd_overridden=cwd_overridden,
+        session="quadterm",
+        no_attach=True,
+    )
+
+    assert rc == 0
+    if expect_delete:
+        assert events == ["delete", "start", "setup"]
+        assert replace_flags == [True]
+    elif not running:
+        assert events == ["start", "setup"]
+        assert replace_flags == [False]
+    else:
+        assert events == []
+        assert replace_flags == []
+
+
+def test_setup_four_panes_replaces_restored_panes_when_requested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    target = tmp_path / "target"
+    target.mkdir()
+    cfg = config.load_config(cwd=tmp_path, cwd_override=target, copilot_available=False)
+    panes = ["w0:p1", "w0:p2"]
+    closed: list[str] = []
+    created_cwds: list[str] = []
+    next_id = 1
+
+    def fake_run(_binary, args, **kwargs):
+        nonlocal next_id
+        _, _, group, action, *rest = args
+        if (group, action) == ("pane", "list"):
+            result = {"panes": [{"pane_id": pid} for pid in panes]}
+        elif (group, action) == ("pane", "close"):
+            closed.append(rest[0])
+            panes.remove(rest[0])
+            result = {}
+        elif (group, action) == ("workspace", "create"):
+            created_cwds.append(rest[rest.index("--cwd") + 1])
+            pid = f"w1:p{next_id}"
+            next_id += 1
+            panes.append(pid)
+            result = {"root_pane": {"pane_id": pid}}
+        elif (group, action) == ("pane", "split"):
+            created_cwds.append(rest[rest.index("--cwd") + 1])
+            pid = f"w1:p{next_id}"
+            next_id += 1
+            panes.append(pid)
+            result = {"pane": {"pane_id": pid}}
+        else:
+            result = {}
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"result": result}))
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    pane_ids = launcher._setup_four_panes(
+        Path("/fake/herdr"), "default", cfg, env={}, replace_existing=True
+    )
+
+    assert closed == ["w0:p1", "w0:p2"]
+    assert pane_ids == ("w1:p1", "w1:p2", "w1:p3", "w1:p4")
+    assert created_cwds == [str(target.resolve())] * 4
+
+
+def test_close_existing_panes_retries_parent_after_linked_worktree_closes(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    panes = ["w_parent:p1", "w_child:p1"]
+    closed: list[str] = []
+
+    def fake_run(_binary, args, **kwargs):
+        pane_id = args[-1]
+        if pane_id == "w_parent:p1" and "w_child:p1" in panes:
+            raise launcher.LaunchError("confirmation required for worktree group")
+        panes.remove(pane_id)
+        closed.append(pane_id)
+        return subprocess.CompletedProcess(args, 0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    launcher._close_existing_panes(
+        Path("/fake/herdr"),
+        "default",
+        [{"pane_id": "w_parent:p1"}, {"pane_id": "w_child:p1"}],
+        env={},
+    )
+
+    assert closed == ["w_child:p1", "w_parent:p1"]
+
+
+def test_close_existing_panes_raises_when_no_progress(monkeypatch: pytest.MonkeyPatch):
+    def fake_run(_binary, args, **kwargs):
+        raise launcher.LaunchError("pane close refused")
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    with pytest.raises(launcher.LaunchError, match="pane close refused"):
+        launcher._close_existing_panes(
+            Path("/fake/herdr"),
+            "default",
+            [{"pane_id": "w0:p1"}],
+            env={},
+        )
