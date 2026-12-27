@@ -441,6 +441,8 @@ def launch_quadterm(
             stop_session(herdr_bin, session, env=env)
             running = False
         delete_session(herdr_bin, session, env=env)
+    elif not running and cwd_overridden:
+        delete_session(herdr_bin, session, env=env)
 
     if not running:
         _start_headless_server(herdr_bin, session, env=env)

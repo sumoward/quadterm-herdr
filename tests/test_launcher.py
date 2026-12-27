@@ -388,3 +388,50 @@ def test_start_headless_server_fails_fast_on_immediate_exit(monkeypatch: pytest.
     monkeypatch.setattr(launcher.time, "sleep", lambda *_: pytest.fail("waited after server exit"))
     with pytest.raises(launcher.LaunchError, match="exited immediately with code 2"):
         launcher._start_headless_server(Path("/fake/herdr"), "quadterm", env={})
+
+
+@pytest.mark.parametrize(
+    ("running", "cwd_overridden", "expect_delete"),
+    [
+        (False, True, True),
+        (False, False, False),
+        (True, True, False),
+    ],
+)
+def test_cwd_override_resets_only_stopped_session_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    running: bool,
+    cwd_overridden: bool,
+    expect_delete: bool,
+):
+    target = tmp_path / "target"
+    target.mkdir()
+    cfg = config.load_config(
+        cwd=tmp_path,
+        cwd_override=target if cwd_overridden else None,
+        copilot_available=False,
+    )
+    events: list[str] = []
+
+    monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: running)
+    monkeypatch.setattr(launcher, "delete_session", lambda *a, **kw: events.append("delete"))
+    monkeypatch.setattr(launcher, "_start_headless_server", lambda *a, **kw: events.append("start"))
+    monkeypatch.setattr(launcher, "_setup_four_panes", lambda *a, **kw: events.append("setup"))
+
+    rc = launcher.launch_quadterm(
+        herdr_bin=tmp_path / "herdr",
+        herdr_config_path=tmp_path / "herdr.toml",
+        config=cfg,
+        cwd_overridden=cwd_overridden,
+        session="quadterm",
+        no_attach=True,
+    )
+
+    assert rc == 0
+    if expect_delete:
+        assert events == ["delete", "start", "setup"]
+    elif not running:
+        assert events == ["start", "setup"]
+    else:
+        assert events == []
