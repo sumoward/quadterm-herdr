@@ -417,7 +417,13 @@ def test_cwd_override_resets_only_stopped_session_state(
     monkeypatch.setattr(launcher, "is_session_running", lambda *a, **kw: running)
     monkeypatch.setattr(launcher, "delete_session", lambda *a, **kw: events.append("delete"))
     monkeypatch.setattr(launcher, "_start_headless_server", lambda *a, **kw: events.append("start"))
-    monkeypatch.setattr(launcher, "_setup_four_panes", lambda *a, **kw: events.append("setup"))
+    replace_flags: list[bool] = []
+
+    def fake_setup(*a, **kw):
+        events.append("setup")
+        replace_flags.append(bool(kw.get("replace_existing")))
+
+    monkeypatch.setattr(launcher, "_setup_four_panes", fake_setup)
 
     rc = launcher.launch_quadterm(
         herdr_bin=tmp_path / "herdr",
@@ -431,7 +437,57 @@ def test_cwd_override_resets_only_stopped_session_state(
     assert rc == 0
     if expect_delete:
         assert events == ["delete", "start", "setup"]
+        assert replace_flags == [True]
     elif not running:
         assert events == ["start", "setup"]
+        assert replace_flags == [False]
     else:
         assert events == []
+        assert replace_flags == []
+
+
+def test_setup_four_panes_replaces_restored_panes_when_requested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    target = tmp_path / "target"
+    target.mkdir()
+    cfg = config.load_config(cwd=tmp_path, cwd_override=target, copilot_available=False)
+    panes = ["w0:p1", "w0:p2"]
+    closed: list[str] = []
+    created_cwds: list[str] = []
+    next_id = 1
+
+    def fake_run(_binary, args, **kwargs):
+        nonlocal next_id
+        _, _, group, action, *rest = args
+        if (group, action) == ("pane", "list"):
+            result = {"panes": [{"pane_id": pid} for pid in panes]}
+        elif (group, action) == ("pane", "close"):
+            closed.append(rest[0])
+            panes.remove(rest[0])
+            result = {}
+        elif (group, action) == ("workspace", "create"):
+            created_cwds.append(rest[rest.index("--cwd") + 1])
+            pid = f"w1:p{next_id}"
+            next_id += 1
+            panes.append(pid)
+            result = {"root_pane": {"pane_id": pid}}
+        elif (group, action) == ("pane", "split"):
+            created_cwds.append(rest[rest.index("--cwd") + 1])
+            pid = f"w1:p{next_id}"
+            next_id += 1
+            panes.append(pid)
+            result = {"pane": {"pane_id": pid}}
+        else:
+            result = {}
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"result": result}))
+
+    monkeypatch.setattr(launcher, "_run_herdr", fake_run)
+
+    pane_ids = launcher._setup_four_panes(
+        Path("/fake/herdr"), "default", cfg, env={}, replace_existing=True
+    )
+
+    assert closed == ["w0:p1", "w0:p2"]
+    assert pane_ids == ("w1:p1", "w1:p2", "w1:p3", "w1:p4")
+    assert created_cwds == [str(target.resolve())] * 4

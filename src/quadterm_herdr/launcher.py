@@ -263,11 +263,16 @@ def _setup_four_panes(
     config: QuadtermConfig,
     *,
     env: dict[str, str],
+    replace_existing: bool = False,
 ) -> tuple[str, ...]:
     """Keep a restored layout or create and configure a new 2x2 grid."""
     existing = _list_panes(herdr_bin, session, env=env)
     if existing:
-        return tuple(_extract_pane_id(pane, keys=("pane_id",)) for pane in existing[:4])
+        if not replace_existing:
+            return tuple(_extract_pane_id(pane, keys=("pane_id",)) for pane in existing[:4])
+        for pane in existing:
+            pane_id = _extract_pane_id(pane, keys=("pane_id",))
+            _run_herdr(herdr_bin, ["--session", session, "pane", "close", pane_id], env=env)
 
     created_panes: list[str] = []
     try:
@@ -447,7 +452,13 @@ def launch_quadterm(
     if not running:
         _start_headless_server(herdr_bin, session, env=env)
         try:
-            _setup_four_panes(herdr_bin, session, config, env=env)
+            _setup_four_panes(
+                herdr_bin,
+                session,
+                config,
+                env=env,
+                replace_existing=fresh or cwd_overridden,
+            )
         except (LaunchError, KeyboardInterrupt):
             try:
                 stop_session(herdr_bin, session, env=env)
